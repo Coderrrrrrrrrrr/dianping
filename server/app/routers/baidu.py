@@ -1,0 +1,72 @@
+"""Baidu Map server-side helpers (POI search for shop creation)."""
+import httpx
+from fastapi import APIRouter, HTTPException
+
+from ..config import get_settings
+from ..deps import CurrentUser
+
+router = APIRouter(prefix="/api/baidu", tags=["baidu"])
+
+PLACE_URL = "https://api.map.baidu.com/place/v2/search"
+STATUS_MSG = {
+    0: "正常",
+    2: "请求参数无效",
+    3: "权限校验失败",
+    4: "配额校验失败",
+    5: "AK 不存在或者非法",
+    101: "服务禁用",
+    102: "不通过白名单或者安全码不对",
+    201: "AK 校验失败",
+    210: "IP 校验失败",
+    240: "APP 服务被禁用",
+    250: "未授权",
+    251: "签名检验失败",
+    302: "天配额超限",
+    401: "当前并发量超限",
+}
+
+
+@router.get("/place_search")
+def place_search(user: CurrentUser, q: str, city: str | None = None, lat: float | None = None, lng: float | None = None):
+    ak = get_settings().baidu_server_ak
+    if not ak:
+        raise HTTPException(503, "服务器未配置百度地图 Key")
+    q = q.strip()
+    if not q:
+        raise HTTPException(400, "请输入要搜索的地点")
+    params = {"query": q, "output": "json", "ak": ak, "page_size": 10, "page_num": 0, "scope": 2}
+    if lat is not None and lng is not None:
+        params["location"] = f"{lat},{lng}"
+        params["radius"] = 5000
+        if city:
+            params["region"] = city
+    else:
+        params["region"] = city or "全国"
+    try:
+        r = httpx.get(PLACE_URL, params=params, timeout=10)
+        data = r.json()
+    except (httpx.HTTPError, ValueError) as e:
+        raise HTTPException(502, f"百度地图服务暂时不可用：{e.__class__.__name__}") from e
+    status_code = data.get("status")
+    if status_code != 0:
+        msg = data.get("message") or STATUS_MSG.get(status_code, "未知错误")
+        raise HTTPException(502, f"百度地图返回错误 {status_code}：{msg}")
+    items = []
+    for p in data.get("results") or []:
+        loc = p.get("location") or {}
+        items.append(
+            {
+                "name": p.get("name"),
+                "address": p.get("address"),
+                "province": p.get("province"),
+                "city": p.get("city"),
+                "district": p.get("area") or p.get("district"),
+                "lat": loc.get("lat"),
+                "lng": loc.get("lng"),
+                "uid": p.get("uid"),
+                "phone": p.get("telephone"),
+                "tag": p.get("detail_info", {}).get("tag") if isinstance(p.get("detail_info"), dict) else None,
+                "price": p.get("detail_info", {}).get("price") if isinstance(p.get("detail_info"), dict) else None,
+            }
+        )
+    return {"items": items}

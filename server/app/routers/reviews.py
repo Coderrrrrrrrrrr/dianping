@@ -1,0 +1,194 @@
+"""Reviews: create/edit/delete, photos, likes, comments."""
+from fastapi import APIRouter, File, HTTPException, UploadFile
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import joinedload
+
+from ..ai.profile import recompute_shop
+from ..ai.worker import enqueue
+from ..deps import CurrentUser, DbSession, OptionalUser
+from ..models import Favorite, Notification, Review, ReviewComment, ReviewLike, ReviewPhoto, Shop
+from ..schemas import comment, review
+from ..storage import ImageError, delete_media, save_image
+
+router = APIRouter(prefix="/api", tags=["reviews"])
+
+
+class ReviewIn(BaseModel):
+    content: str = Field(min_length=1, max_length=2000)
+    price_per_person: float | None = Field(default=None, gt=0, lt=100000)
+
+
+def _load_review(db, review_id: int) -> Review:
+    r = (
+        db.query(Review)
+        .options(joinedload(Review.author), joinedload(Review.photos), joinedload(Review.shop))
+        .filter(Review.id == review_id)
+        .first()
+    )
+    if r is None or r.status == "deleted":
+        raise HTTPException(404, "点评不存在")
+    return r
+
+
+def _reset_ai(r: Review) -> None:
+    if r.ai_overridden:
+        return
+    r.ai_status = "pending"
+    r.ai_error = None
+    r.ai_score = None
+    r.ai_dims = None
+    r.ai_tags = None
+    r.ai_flags = None
+
+
+def _liked(db, review_id: int, user_id: int | None) -> bool:
+    if user_id is None:
+        return False
+    return db.query(ReviewLike).filter(ReviewLike.review_id == review_id, ReviewLike.user_id == user_id).first() is not None
+
+
+@router.post("/shops/{shop_id}/reviews", status_code=201)
+def create_review(shop_id: int, body: ReviewIn, user: CurrentUser, db: DbSession):
+    shop = db.get(Shop, shop_id)
+    if shop is None or shop.status != "active":
+        raise HTTPException(404, "店铺不存在")
+    r = Review(shop_id=shop_id, user_id=user.id, content=body.content.strip(), price_per_person=body.price_per_person)
+    db.add(r)
+    db.commit()
+    db.refresh(r)
+    shop.review_count = (shop.review_count or 0) + 1
+    enqueue(db, "score_review", r.id)
+    db.commit()
+    db.refresh(r)
+    return review(r, user.id, False)
+
+
+@router.put("/reviews/{review_id}")
+def update_review(review_id: int, body: ReviewIn, user: CurrentUser, db: DbSession):
+    r = _load_review(db, review_id)
+    if r.user_id != user.id:
+        raise HTTPException(403, "只能修改自己的点评")
+    changed = r.content != body.content.strip() or (r.price_per_person or None) != (body.price_per_person or None)
+    r.content = body.content.strip()
+    r.price_per_person = body.price_per_person
+    if changed:
+        _reset_ai(r)
+        enqueue(db, "score_review", r.id)
+    db.commit()
+    db.refresh(r)
+    return review(r, user.id, _liked(db, r.id, user.id))
+
+
+@router.delete("/reviews/{review_id}", status_code=204)
+def delete_review(review_id: int, user: CurrentUser, db: DbSession):
+    r = _load_review(db, review_id)
+    if r.user_id != user.id and not user.is_admin:
+        raise HTTPException(403, "无权删除这条点评")
+    r.status = "deleted"
+    r.ai_status = "pending"
+    shop_id = r.shop_id
+    for p in r.photos:
+        delete_media(p.path)
+    db.query(Notification).filter(Notification.review_id == r.id).delete()
+    db.commit()
+    recompute_shop(db, shop_id)
+
+
+@router.post("/reviews/{review_id}/photos")
+async def upload_review_photos(review_id: int, user: CurrentUser, db: DbSession, files: list[UploadFile] = File(...)):
+    r = _load_review(db, review_id)
+    if r.user_id != user.id:
+        raise HTTPException(403, "只能给自己的点评上传图片")
+    if len(r.photos) + len(files) > 9:
+        raise HTTPException(400, "每条点评最多 9 张图片")
+    for f in files:
+        data = await f.read()
+        try:
+            img = save_image(data, "reviews", f.content_type)
+        except ImageError as e:
+            raise HTTPException(400, str(e)) from e
+        db.add(ReviewPhoto(review_id=r.id, path=img["path"], thumb=img["thumb"], sort=len(r.photos)))
+    db.commit()
+    db.refresh(r)
+    return review(r, user.id, _liked(db, r.id, user.id))
+
+
+# ---------- likes ----------
+
+@router.put("/reviews/{review_id}/like")
+def like_review(review_id: int, user: CurrentUser, db: DbSession):
+    r = _load_review(db, review_id)
+    if r.status != "active":
+        raise HTTPException(404, "点评不存在")
+    if not _liked(db, r.id, user.id):
+        db.add(ReviewLike(review_id=r.id, user_id=user.id))
+        r.like_count = (r.like_count or 0) + 1
+        if r.user_id != user.id:
+            db.add(Notification(user_id=r.user_id, type="like", actor_user_id=user.id, review_id=r.id))
+    db.commit()
+    return {"liked": True, "like_count": r.like_count}
+
+
+@router.delete("/reviews/{review_id}/like")
+def unlike_review(review_id: int, user: CurrentUser, db: DbSession):
+    r = _load_review(db, review_id)
+    row = db.query(ReviewLike).filter(ReviewLike.review_id == r.id, ReviewLike.user_id == user.id).first()
+    if row:
+        db.delete(row)
+        r.like_count = max(0, (r.like_count or 0) - 1)
+        db.query(Notification).filter(
+            Notification.review_id == r.id, Notification.actor_user_id == user.id, Notification.type == "like"
+        ).delete()
+    db.commit()
+    return {"liked": False, "like_count": r.like_count}
+
+
+# ---------- comments ----------
+
+class CommentIn(BaseModel):
+    content: str = Field(min_length=1, max_length=500)
+
+
+@router.get("/reviews/{review_id}/comments")
+def list_comments(review_id: int, db: DbSession, viewer: OptionalUser):
+    r = _load_review(db, review_id)
+    rows = (
+        db.query(ReviewComment)
+        .options(joinedload(ReviewComment.author))
+        .filter(ReviewComment.review_id == r.id, ReviewComment.status == "active")
+        .order_by(ReviewComment.created_at)
+        .all()
+    )
+    mine = viewer.id if viewer else None
+    return [{**comment(c), "can_delete": c.user_id == mine or bool(viewer and viewer.is_admin)} for c in rows]
+
+
+@router.post("/reviews/{review_id}/comments", status_code=201)
+def add_comment(review_id: int, body: CommentIn, user: CurrentUser, db: DbSession):
+    r = _load_review(db, review_id)
+    if r.status != "active":
+        raise HTTPException(404, "点评不存在")
+    c = ReviewComment(review_id=r.id, user_id=user.id, content=body.content.strip())
+    db.add(c)
+    db.flush()
+    r.comment_count = (r.comment_count or 0) + 1
+    if r.user_id != user.id:
+        db.add(Notification(user_id=r.user_id, type="comment", actor_user_id=user.id, review_id=r.id, comment_id=c.id))
+    db.commit()
+    db.refresh(c)
+    return comment(c)
+
+
+@router.delete("/comments/{comment_id}", status_code=204)
+def delete_comment(comment_id: int, user: CurrentUser, db: DbSession):
+    c = db.get(ReviewComment, comment_id)
+    if c is None:
+        raise HTTPException(404, "评论不存在")
+    if c.user_id != user.id and not user.is_admin:
+        raise HTTPException(403, "无权删除这条评论")
+    c.status = "deleted"
+    r = db.get(Review, c.review_id)
+    if r:
+        r.comment_count = max(0, (r.comment_count or 0) - 1)
+    db.query(Notification).filter(Notification.comment_id == c.id).delete()
+    db.commit()

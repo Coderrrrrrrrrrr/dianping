@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}管理后台{% endblock %} · 小众点评</title>
+<link rel="stylesheet" href="/admin/static/admin.css">
+</head>
+<body>
+<header>
+  <a class="logo" href="/admin">小众点评 · 管理后台</a>
+  {% if admin %}
+  <nav>
+    <a href="/admin" class="{{ 'active' if section=='home' }}">概览</a>
+    <a href="/admin/users" class="{{ 'active' if section=='users' }}">用户</a>
+    <a href="/admin/shops" class="{{ 'active' if section=='shops' }}">店铺</a>
+    <a href="/admin/reviews" class="{{ 'active' if section=='reviews' }}">点评</a>
+    <a href="/admin/categories" class="{{ 'active' if section=='categories' }}">品类与维度</a>
+    <a href="/admin/ai" class="{{ 'active' if section=='ai' }}">AI 评分</a>
+    <a href="/admin/apps" class="{{ 'active' if section=='apps' }}">App 版本</a>
+  </nav>
+  <div class="right">{{ admin.nickname }} · <form class="inline" method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">退出</button></form></div>
+  {% endif %}
+</header>
+<main>
+{% if flash %}<div class="flash {{ flash.k }}">{{ flash.m }}</div>{% endif %}
+{% block content %}{% endblock %}
+</main>
+<script>document.addEventListener('submit',function(e){var f=e.target;if(f.dataset.confirm&&!confirm(f.dataset.confirm)){e.preventDefault();}});</script>
+</body>
+</html>

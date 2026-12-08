@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% set section='reviews' %}
+{% block title %}点评 #{{ r.id }}{% endblock %}
+{% block content %}
+<h1><a href="/admin/reviews">点评</a> / #{{ r.id }}</h1>
+<div class="card">
+  <p><b>店铺：</b>{{ r.shop.name if r.shop else '—' }}　<b>作者：</b>{{ r.author.nickname if r.author else '—' }}　<b>时间：</b>{{ r.created_at.strftime('%Y-%m-%d %H:%M') }}　<b>人均：</b>{{ r.price_per_person or '—' }}</p>
+  <p style="white-space:pre-wrap">{{ r.content }}</p>
+  <div class="imgs">{% for p in r.photos %}<a href="{{ p.path }}" target="_blank"><img src="{{ p.thumb }}" alt=""></a>{% endfor %}</div>
+  <p class="muted">状态 {{ r.status }} · AI {{ r.ai_status }} · 模型 {{ r.ai_model or '—' }} · 赞 {{ r.like_count }} · 评论 {{ r.comment_count }}{% if r.ai_error %} · 错误：{{ r.ai_error }}{% endif %}</p>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">AI 结果{% if r.ai_overridden %} <span class="badge brand">已被人工覆盖</span>{% endif %}</h2>
+  <p>总分 <span class="score">{{ r.ai_score if r.ai_score is not none else '—' }}</span> · 维度 {{ r.ai_dims or '—' }} · 标签 {{ r.ai_tags or [] }} · AI 提取人均 {{ r.ai_price or '—' }} · 标记 {{ r.ai_flags or [] }}</p>
+  <form method="post" action="/admin/reviews/{{ r.id }}/override">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="row">
+      <div style="max-width:120px"><label>总分（1-5）</label><input name="total" value="{{ r.ai_score or '' }}"></div>
+      {% set dims = r.shop.category.dims if r.shop and r.shop.category else [] %}
+      {% for d in dims %}<div style="max-width:120px"><label>{{ d }}</label><input name="dim:{{ d }}" value="{{ (r.ai_dims or {}).get(d, '') if r.ai_dims else '' }}"></div>{% endfor %}
+      <div style="flex:0 0 auto"><button class="btn brand" style="margin-top:22px">人工改分</button></div>
+    </div>
+  </form>
+  <div class="toolbar">
+    <form class="inline" method="post" action="/admin/reviews/{{ r.id }}/rescore"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">重新打分</button></form>
+    <form class="inline" method="post" action="/admin/reviews/{{ r.id }}/status"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="status" value="{{ 'active' if r.status!='active' else 'hidden' }}"><button class="btn">{{ '恢复显示' if r.status!='active' else '隐藏' }}</button></form>
+    <form class="inline" method="post" action="/admin/reviews/{{ r.id }}/delete" data-confirm="确定删除这条点评？图片会一并删除。"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn danger">删除</button></form>
+  </div>
+  {% if raw %}<h2>模型原始返回</h2><pre>{{ raw }}</pre>{% endif %}
+</div>
+{% endblock %}

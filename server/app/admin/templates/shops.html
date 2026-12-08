@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% set section='shops' %}
+{% block title %}店铺{% endblock %}
+{% block content %}
+<h1>店铺（{{ shops|length }}）</h1>
+<form class="toolbar" method="get">
+  <input type="text" name="q" value="{{ q }}" placeholder="搜索店名 / 地址 / 地区">
+  <select name="status" style="max-width:140px"><option value="">全部状态</option><option value="active" {{ 'selected' if status=='active' }}>正常</option><option value="hidden" {{ 'selected' if status=='hidden' }}>隐藏</option></select>
+  <button class="btn">筛选</button>
+</form>
+<table>
+  <tr><th>ID</th><th>店名</th><th>品类</th><th>地区</th><th>AI 分</th><th>点评</th><th>收藏</th><th>状态</th><th>操作</th></tr>
+  {% for s in shops %}
+  <tr>
+    <td>{{ s.id }}</td>
+    <td><a href="/admin/shops/{{ s.id }}">{{ s.name }}</a>{% if s.merged_into_id %} <span class="badge">已合并 → #{{ s.merged_into_id }}</span>{% endif %}</td>
+    <td>{{ s.category.emoji if s.category }} {{ s.category.name if s.category else '—' }}</td>
+    <td>{{ s.district }}<div class="muted">{{ s.address[:30] }}</div></td>
+    <td class="score">{{ s.ai_score if s.ai_score is not none else '—' }}</td>
+    <td>{{ s.review_count }}</td>
+    <td>{{ s.favorite_count }}</td>
+    <td>{% if s.status=='active' %}<span class="badge ok">正常</span>{% else %}<span class="badge err">隐藏</span>{% endif %}</td>
+    <td><a class="btn sm" href="/admin/shops/{{ s.id }}">编辑</a>
+      <form class="inline" method="post" action="/admin/shops/{{ s.id }}/delete" data-confirm="确定删除店铺「{{ s.name }}」及其全部点评和图片？"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger">删除</button></form></td>
+  </tr>
+  {% else %}<tr><td colspan="9" class="muted">没有店铺</td></tr>{% endfor %}
+</table>
+{% endblock %}

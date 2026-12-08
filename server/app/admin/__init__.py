@@ -1,0 +1,618 @@
+"""Web admin (cookie session, server-rendered with Jinja2). Only reachable by admins."""
+import base64
+import hashlib
+import json
+import secrets
+import shutil
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import func, or_
+from sqlalchemy.orm import joinedload
+
+from ..ai.profile import recompute_shop
+from ..ai.scoring import DEFAULT_RUBRIC
+from ..ai.worker import enqueue, wake
+from ..config import get_settings
+from ..db import get_db
+from ..deps import admin_user_from_cookie
+from ..models import (
+    AIJob,
+    AISettings,
+    AppVersion,
+    Category,
+    Favorite,
+    Notification,
+    Review,
+    ReviewComment,
+    ReviewLike,
+    ReviewPhoto,
+    Shop,
+    ShopPhoto,
+    User,
+)
+from ..schemas import user_admin
+from ..security import create_admin_session, decode_token, hash_password, random_filename, verify_password
+from ..storage import delete_media
+
+router = APIRouter(prefix="/admin", tags=["admin"])
+templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+router.mount("/static", __import__("fastapi").staticfiles.StaticFiles(directory=str(Path(__file__).parent / "static")), name="admin_static")
+
+
+# ---------------- helpers ----------------
+
+def _csrf_token(request: Request) -> str:
+    tok = request.cookies.get("xz_csrf")
+    if not tok:
+        tok = secrets.token_urlsafe(24)
+    return tok
+
+
+def _set_csrf(response, token: str) -> None:
+    response.set_cookie("xz_csrf", token, httponly=True, samesite="lax", max_age=3600 * 12, secure=not get_settings().is_dev)
+
+
+def _flash(response, message: str, kind: str = "ok") -> None:
+    payload = base64.b64encode(json.dumps({"m": message, "k": kind}, ensure_ascii=False).encode()).decode()
+    response.set_cookie("xz_flash", payload, httponly=True, samesite="lax", max_age=60, secure=not get_settings().is_dev)
+
+
+def _pop_flash(request: Request):
+    raw = request.cookies.get("xz_flash")
+    if not raw:
+        return None
+    try:
+        return json.loads(base64.b64decode(raw).decode())
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _render(request: Request, template: str, context: dict, status_code: int = 200):
+    admin = admin_user_from_cookie(next(get_db()), request)
+    ctx = {"admin": admin, "flash": _pop_flash(request), "csrf": _csrf_token(request), "base_url": get_settings().base_url}
+    ctx.update(context)
+    resp = templates.TemplateResponse(request, template, ctx, status_code=status_code)
+    _set_csrf(resp, ctx["csrf"])
+    return resp
+
+
+def require_admin(request: Request):
+    admin = admin_user_from_cookie(next(get_db()), request)
+    if admin is None:
+        if request.method == "GET":
+            raise HTTPException(302, headers={"Location": "/admin/login"})
+        raise HTTPException(403, "需要管理员登录")
+    return admin
+
+
+def check_csrf(request: Request):
+    form = getattr(request, "_form", None)
+    token = request.cookies.get("xz_csrf")
+    if not token or not form or form.get("csrf") != token:
+        raise HTTPException(403, "表单已过期，请刷新页面后重试")
+
+
+def redirect(path: str, message: str | None = None, kind: str = "ok") -> RedirectResponse:
+    resp = RedirectResponse(path, status_code=303)
+    if message:
+        _flash(resp, message, kind)
+    return resp
+
+
+# ---------------- login ----------------
+
+@router.get("/login", response_class=HTMLResponse)
+def login_page(request: Request):
+    if admin_user_from_cookie(next(get_db()), request):
+        return RedirectResponse("/admin", status_code=302)
+    return _render(request, "login.html", {"error": None})
+
+
+@router.post("/login")
+async def login_submit(request: Request):
+    form = await request.form()
+    db = next(get_db())
+    user = db.query(User).filter(func.lower(User.username) == str(form.get("username", "")).strip().lower()).first()
+    if user is None or not user.is_admin or user.is_banned or not verify_password(str(form.get("password", "")), user.password_hash):
+        return _render(request, "login.html", {"error": "用户名或密码不正确，或者这个账号不是管理员"}, status_code=401)
+    resp = RedirectResponse("/admin", status_code=303)
+    resp.set_cookie("xz_admin", create_admin_session(user.id), httponly=True, samesite="lax", max_age=3600 * 12, secure=not get_settings().is_dev)
+    return resp
+
+
+@router.post("/logout")
+async def logout(request: Request):
+    resp = RedirectResponse("/admin/login", status_code=303)
+    resp.delete_cookie("xz_admin")
+    return resp
+
+
+# ---------------- dashboard ----------------
+
+@router.get("", response_class=HTMLResponse)
+@router.get("/", response_class=HTMLResponse)
+def dashboard(request: Request, _=Depends(require_admin)):
+    db = next(get_db())
+    counts = {
+        "users": db.query(func.count(User.id)).scalar(),
+        "shops": db.query(func.count(Shop.id)).filter(Shop.status == "active").scalar(),
+        "reviews": db.query(func.count(Review.id)).filter(Review.status == "active").scalar(),
+        "pending_jobs": db.query(func.count(AIJob.id)).filter(AIJob.status.in_(["pending", "processing"])).scalar(),
+        "failed_jobs": db.query(func.count(AIJob.id)).filter(AIJob.status == "failed").scalar(),
+    }
+    latest = db.query(AppVersion).filter(AppVersion.is_latest.is_(True)).order_by(AppVersion.version_code.desc()).first()
+    recent_reviews = db.query(Review).options(joinedload(Review.author), joinedload(Review.shop)).order_by(Review.created_at.desc()).limit(8).all()
+    return _render(request, "dashboard.html", {"counts": counts, "latest": latest, "recent_reviews": recent_reviews})
+
+
+# ---------------- users ----------------
+
+@router.get("/users", response_class=HTMLResponse)
+def users_page(request: Request, _=Depends(require_admin), q: str | None = None):
+    db = next(get_db())
+    query = db.query(User)
+    if q:
+        like = f"%{q.strip()}%"
+        query = query.filter(or_(User.username.like(like), User.nickname.like(like), User.real_name.like(like), User.phone.like(like), User.wechat.like(like)))
+    users = query.order_by(User.created_at.desc()).all()
+    rc = dict(db.query(Review.user_id, func.count(Review.id)).filter(Review.status == "active").group_by(Review.user_id).all())
+    fc = dict(db.query(Favorite.user_id, func.count(Favorite.id)).group_by(Favorite.user_id).all())
+    rows = [user_admin(u, rc.get(u.id, 0), fc.get(u.id, 0)) for u in users]
+    return _render(request, "users.html", {"rows": rows, "q": q or ""})
+
+
+@router.post("/users/{user_id}/ban")
+async def user_ban(request: Request, user_id: int, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    u = db.get(User, user_id)
+    if u is None:
+        return redirect("/admin/users", "用户不存在", "err")
+    u.is_banned = not u.is_banned
+    db.commit()
+    return redirect("/admin/users", f"已{'解封' if not u.is_banned else '封禁'} {u.username}")
+
+
+@router.post("/users/{user_id}/reset-password")
+async def user_reset_password(request: Request, user_id: int, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    u = db.get(User, user_id)
+    if u is None:
+        return redirect("/admin/users", "用户不存在", "err")
+    new = secrets.token_urlsafe(8)
+    u.password_hash = hash_password(new)
+    db.commit()
+    return redirect("/admin/users", f"已为 {u.username} 重置密码，临时密码：{new}（请尽快告诉对方修改）")
+
+
+@router.post("/users/{user_id}/delete")
+async def user_delete(request: Request, user_id: int, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    u = db.get(User, user_id)
+    if u is None:
+        return redirect("/admin/users", "用户不存在", "err")
+    if u.is_admin and db.query(func.count(User.id)).filter(User.is_admin.is_(True)).scalar() <= 1:
+        return redirect("/admin/users", "不能删除最后一个管理员", "err")
+    shop_ids = {r.shop_id for r in db.query(Review).filter(Review.user_id == user_id).all()}
+    for r in db.query(ReviewPhoto).join(Review, Review.id == ReviewPhoto.review_id).filter(Review.user_id == user_id).all():
+        delete_media(r.path)
+    db.query(ReviewLike).filter(ReviewLike.user_id == user_id).delete()
+    db.query(Notification).filter(or_(Notification.user_id == user_id, Notification.actor_user_id == user_id)).delete()
+    db.query(ReviewComment).filter(ReviewComment.user_id == user_id).update({"status": "deleted", "content": "（用户已注销）"})
+    db.query(Favorite).filter(Favorite.user_id == user_id).delete()
+    db.query(Review).filter(Review.user_id == user_id).delete()
+    delete_media(u.avatar)
+    db.delete(u)
+    db.commit()
+    for sid in shop_ids:
+        recompute_shop(db, sid)
+    return redirect("/admin/users", f"已删除用户 {u.username}")
+
+
+async def _check(request: Request) -> None:
+    require_admin(request)
+    form = await request.form()
+    request._form = form  # type: ignore[attr-defined]
+    check_csrf(request)
+
+
+# ---------------- shops ----------------
+
+@router.get("/shops", response_class=HTMLResponse)
+def shops_page(request: Request, _=Depends(require_admin), q: str | None = None, status: str | None = None):
+    db = next(get_db())
+    query = db.query(Shop).options(joinedload(Shop.category))
+    if q:
+        like = f"%{q.strip()}%"
+        query = query.filter(or_(Shop.name.like(like), Shop.address.like(like), Shop.district.like(like)))
+    if status:
+        query = query.filter(Shop.status == status)
+    shops = query.order_by(Shop.updated_at.desc()).all()
+    return _render(request, "shops.html", {"shops": shops, "q": q or "", "status": status or ""})
+
+
+@router.get("/shops/{shop_id}", response_class=HTMLResponse)
+def shop_edit_page(request: Request, shop_id: int, _=Depends(require_admin)):
+    db = next(get_db())
+    shop = db.get(Shop, shop_id)
+    if shop is None:
+        raise HTTPException(404)
+    cats = db.query(Category).order_by(Category.sort).all()
+    others = db.query(Shop).filter(Shop.id != shop_id, Shop.status == "active").order_by(Shop.name).all()
+    return _render(request, "shop_edit.html", {"s": shop, "cats": cats, "others": others})
+
+
+@router.post("/shops/{shop_id}")
+async def shop_edit_save(request: Request, shop_id: int, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    shop = db.get(Shop, shop_id)
+    if shop is None:
+        raise HTTPException(404)
+    f = request._form  # type: ignore[attr-defined]
+    shop.name = str(f.get("name", shop.name)).strip()[:80]
+    if f.get("category_id"):
+        shop.category_id = int(f.get("category_id"))  # type: ignore[arg-type]
+    for k in ("address", "city", "district", "phone", "business_hours", "status"):
+        if f.get(k) is not None:
+            setattr(shop, k, str(f.get(k)).strip())
+    for k in ("lat", "lng"):
+        try:
+            setattr(shop, k, float(f.get(k) or 0))
+        except ValueError:
+            pass
+    if f.get("ai_overridden_score"):
+        try:
+            shop.ai_score = round(float(f.get("ai_overridden_score")), 1)  # type: ignore[arg-type]
+        except ValueError:
+            pass
+    db.commit()
+    return redirect(f"/admin/shops/{shop_id}", "已保存")
+
+
+@router.post("/shops/{shop_id}/delete")
+async def shop_delete(request: Request, shop_id: int, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    shop = db.get(Shop, shop_id)
+    if shop is None:
+        raise HTTPException(404)
+    for p in db.query(ShopPhoto).filter(ShopPhoto.shop_id == shop_id).all():
+        delete_media(p.path)
+    for r in db.query(ReviewPhoto).join(Review, Review.id == ReviewPhoto.review_id).filter(Review.shop_id == shop_id).all():
+        delete_media(r.path)
+    review_ids = [r.id for r in db.query(Review.id).filter(Review.shop_id == shop_id).all()]
+    if review_ids:
+        db.query(ReviewLike).filter(ReviewLike.review_id.in_(review_ids)).delete()
+        db.query(ReviewComment).filter(ReviewComment.review_id.in_(review_ids)).delete()
+        db.query(Notification).filter(Notification.review_id.in_(review_ids)).delete()
+    db.query(Review).filter(Review.shop_id == shop_id).delete()
+    db.query(Favorite).filter(Favorite.shop_id == shop_id).delete()
+    db.delete(shop)
+    db.commit()
+    return redirect("/admin/shops", f"已删除店铺「{shop.name}」及其点评")
+
+
+@router.post("/shops/{shop_id}/merge")
+async def shop_merge(request: Request, shop_id: int, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    src = db.get(Shop, shop_id)
+    target_id = int(request._form.get("target_id") or 0)  # type: ignore[attr-defined]
+    dst = db.get(Shop, target_id) if target_id else None
+    if src is None or dst is None or src.id == dst.id:
+        return redirect(f"/admin/shops/{shop_id}", "合并目标无效", "err")
+    for r in db.query(Review).filter(Review.shop_id == src.id).all():
+        r.shop_id = dst.id
+    for fav in db.query(Favorite).filter(Favorite.shop_id == src.id).all():
+        exists = db.query(Favorite).filter(Favorite.user_id == fav.user_id, Favorite.shop_id == dst.id).first()
+        if exists:
+            db.delete(fav)
+        else:
+            fav.shop_id = dst.id
+    for p in db.query(ShopPhoto).filter(ShopPhoto.shop_id == src.id).all():
+        p.shop_id = dst.id
+    src.status = "hidden"
+    src.merged_into_id = dst.id
+    db.commit()
+    recompute_shop(db, dst.id)
+    return redirect(f"/admin/shops/{dst.id}", f"已把「{src.name}」合并到「{dst.name}」")
+
+
+# ---------------- reviews ----------------
+
+@router.get("/reviews", response_class=HTMLResponse)
+def reviews_page(request: Request, _=Depends(require_admin), q: str | None = None, ai: str | None = None, flagged: int = 0):
+    db = next(get_db())
+    query = db.query(Review).options(joinedload(Review.author), joinedload(Review.shop))
+    if q:
+        query = query.filter(Review.content.like(f"%{q.strip()}%"))
+    if ai:
+        query = query.filter(Review.ai_status == ai)
+    if flagged:
+        query = query.filter(Review.ai_flags.like("%广告嫌疑%"))
+    rows = query.order_by(Review.created_at.desc()).limit(200).all()
+    return _render(request, "reviews.html", {"rows": rows, "q": q or "", "ai": ai or "", "flagged": flagged})
+
+
+@router.get("/reviews/{review_id}", response_class=HTMLResponse)
+def review_detail_page(request: Request, review_id: int, _=Depends(require_admin)):
+    db = next(get_db())
+    r = db.query(Review).options(joinedload(Review.author), joinedload(Review.shop), joinedload(Review.photos)).filter(Review.id == review_id).first()
+    if r is None:
+        raise HTTPException(404)
+    cats = db.query(Category).order_by(Category.sort).all()
+    return _render(request, "review_detail.html", {"r": r, "cats": cats, "raw": json.dumps(r.ai_raw, ensure_ascii=False, indent=2) if r.ai_raw else None})
+
+
+@router.post("/reviews/{review_id}/override")
+async def review_override(request: Request, review_id: int, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    r = db.get(Review, review_id)
+    if r is None:
+        raise HTTPException(404)
+    f = request._form  # type: ignore[attr-defined]
+    dims = {}
+    for key, val in f.items():
+        if key.startswith("dim:"):
+            dims[key[4:]] = round(float(val), 1) if val else None
+    r.ai_score = round(float(f.get("total") or 0), 1) if f.get("total") else None
+    r.ai_dims = dims or None
+    r.ai_overridden = True
+    r.ai_status = "done"
+    db.commit()
+    recompute_shop(db, r.shop_id)
+    return redirect(f"/admin/reviews/{review_id}", "已人工改分（重新打分不会覆盖这个结果）")
+
+
+@router.post("/reviews/{review_id}/rescore")
+async def review_rescore(request: Request, review_id: int, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    r = db.get(Review, review_id)
+    if r is None:
+        raise HTTPException(404)
+    r.ai_overridden = False
+    r.ai_status = "pending"
+    r.ai_error = None
+    db.commit()
+    enqueue(db, "score_review", r.id)
+    db.commit()
+    return redirect(f"/admin/reviews/{review_id}", "已加入重新打分队列")
+
+
+@router.post("/reviews/{review_id}/status")
+async def review_status(request: Request, review_id: int, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    r = db.get(Review, review_id)
+    if r is None:
+        raise HTTPException(404)
+    r.status = str(request._form.get("status") or "active")  # type: ignore[attr-defined]
+    db.commit()
+    recompute_shop(db, r.shop_id)
+    return redirect("/admin/reviews", "已更新状态")
+
+
+@router.post("/reviews/{review_id}/delete")
+async def review_delete(request: Request, review_id: int, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    r = db.get(Review, review_id)
+    if r is None:
+        raise HTTPException(404)
+    r.status = "deleted"
+    for p in r.photos:
+        delete_media(p.path)
+    db.query(Notification).filter(Notification.review_id == r.id).delete()
+    db.commit()
+    recompute_shop(db, r.shop_id)
+    return redirect("/admin/reviews", "已删除点评")
+
+
+# ---------------- categories ----------------
+
+@router.get("/categories", response_class=HTMLResponse)
+def categories_page(request: Request, _=Depends(require_admin)):
+    db = next(get_db())
+    cats = db.query(Category).order_by(Category.sort, Category.id).all()
+    counts = dict(db.query(Shop.category_id, func.count(Shop.id)).group_by(Shop.category_id).all())
+    return _render(request, "categories.html", {"cats": cats, "counts": counts})
+
+
+@router.post("/categories")
+async def category_save(request: Request, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    f = request._form  # type: ignore[attr-defined]
+    cid = int(f.get("id") or 0)
+    c = db.get(Category, cid) if cid else Category()
+    c.name = str(f.get("name", "")).strip()[:30]
+    c.emoji = str(f.get("emoji", "📍")).strip()[:8] or "📍"
+    c.dims = [d.strip()[:10] for d in str(f.get("dims", "")).replace("，", ",").split(",") if d.strip()]
+    try:
+        c.sort = int(f.get("sort") or 0)
+    except ValueError:
+        c.sort = 0
+    if not c.name:
+        return redirect("/admin/categories", "品类名称不能为空", "err")
+    if not c.dims:
+        c.dims = ["服务", "环境", "性价比"]
+    db.add(c)
+    db.commit()
+    return redirect("/admin/categories", "已保存品类")
+
+
+@router.post("/categories/{category_id}/delete")
+async def category_delete(request: Request, category_id: int, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    c = db.get(Category, category_id)
+    if c is None:
+        raise HTTPException(404)
+    if db.query(Shop).filter(Shop.category_id == category_id).count():
+        return redirect("/admin/categories", "这个品类下还有店铺，不能删除", "err")
+    db.delete(c)
+    db.commit()
+    return redirect("/admin/categories", "已删除品类")
+
+
+# ---------------- AI ----------------
+
+@router.get("/ai", response_class=HTMLResponse)
+def ai_page(request: Request, _=Depends(require_admin)):
+    db = next(get_db())
+    s = db.get(AISettings, 1)
+    jobs = db.query(AIJob).order_by(AIJob.updated_at.desc()).limit(50).all()
+    targets = {}
+    for j in jobs:
+        if j.kind == "score_review":
+            r = db.get(Review, j.target_id)
+            targets[j.id] = f"点评 #{j.target_id}" + (f"（{r.shop.name}）" if r and r.shop else "")
+        else:
+            sh = db.get(Shop, j.target_id)
+            targets[j.id] = f"店铺 #{j.target_id}" + (f"（{sh.name}）" if sh else "")
+    counts = {k: v for k, v in db.query(AIJob.status, func.count(AIJob.id)).group_by(AIJob.status).all()}
+    return _render(request, "ai.html", {"s": s, "jobs": jobs, "targets": targets, "counts": counts, "default_rubric": DEFAULT_RUBRIC})
+
+
+@router.post("/ai/settings")
+async def ai_settings_save(request: Request, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    s = db.get(AISettings, 1)
+    f = request._form  # type: ignore[attr-defined]
+    s.model = str(f.get("model") or s.model).strip()
+    s.base_url = str(f.get("base_url") or s.base_url).strip().rstrip("/")
+    try:
+        s.temperature = max(0.0, min(1.5, float(f.get("temperature", 0.2))))
+    except ValueError:
+        pass
+    rubric = str(f.get("rubric") or "").strip()
+    if rubric:
+        s.rubric = rubric
+    db.commit()
+    return redirect("/admin/ai", "已保存 AI 设置（下一条点评开始生效）")
+
+
+@router.post("/ai/rescore-all")
+async def ai_rescore_all(request: Request, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    rows = db.query(Review).filter(Review.status == "active", Review.ai_overridden.is_(False)).all()
+    n = 0
+    for r in rows:
+        r.ai_status = "pending"
+        enqueue(db, "score_review", r.id)
+        n += 1
+    db.commit()
+    wake()
+    return redirect("/admin/ai", f"已把 {n} 条点评加入重新打分队列")
+
+
+@router.post("/ai/retry")
+async def ai_retry(request: Request, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    n = db.query(AIJob).filter(AIJob.status == "failed").update({"status": "pending", "attempts": 0, "next_run_at": None})
+    db.commit()
+    wake()
+    return redirect("/admin/ai", f"已重新排队 {n} 个失败任务")
+
+
+# ---------------- app versions ----------------
+
+@router.get("/apps", response_class=HTMLResponse)
+def apps_page(request: Request, _=Depends(require_admin)):
+    db = next(get_db())
+    versions = db.query(AppVersion).order_by(AppVersion.version_code.desc()).all()
+    return _render(request, "apps.html", {"versions": versions})
+
+
+@router.post("/apps")
+async def apps_upload(request: Request, _=Depends(require_admin)):
+    await _check(request)
+    settings = get_settings()
+    f = request._form  # type: ignore[attr-defined]
+    upload: UploadFile | None = f.get("apk")  # type: ignore[assignment]
+    if upload is None or not upload.filename or not upload.filename.lower().endswith(".apk"):
+        return redirect("/admin/apps", "请选择一个 .apk 文件", "err")
+    data = await upload.read()
+    if len(data) > settings.max_apk_mb * 1024 * 1024:
+        return redirect("/admin/apps", f"文件超过 {settings.max_apk_mb}MB 限制", "err")
+    if not data.startswith(b"PK\x03\x04"):
+        return redirect("/admin/apps", "这不是有效的 APK 文件", "err")
+    try:
+        version_code = int(f.get("version_code") or 0)
+    except ValueError:
+        version_code = 0
+    if version_code <= 0:
+        return redirect("/admin/apps", "version_code 必须是正整数", "err")
+    version_name = str(f.get("version_name") or "").strip() or f"{version_code}"
+    apk_root = Path(settings.apk_root)
+    apk_root.mkdir(parents=True, exist_ok=True)
+    fname = f"{version_code}-{random_filename('.apk')}"
+    (apk_root / fname).write_bytes(data)
+    make_latest = bool(f.get("is_latest")) or version_code >= max([v.version_code for v in next(get_db()).query(AppVersion).all()] or [0])
+    db = next(get_db())
+    if make_latest:
+        db.query(AppVersion).update({"is_latest": False})
+    db.add(
+        AppVersion(
+            version_name=version_name[:30],
+            version_code=version_code,
+            apk_path=fname,
+            size=len(data),
+            sha256=hashlib.sha256(data).hexdigest(),
+            notes=str(f.get("notes") or "").strip()[:2000],
+            is_latest=make_latest,
+            is_force=bool(f.get("is_force")),
+        )
+    )
+    db.commit()
+    return redirect("/admin/apps", f"已上传 {version_name}（{len(data) // 1024} KB）")
+
+
+@router.post("/apps/{version_id}/latest")
+async def apps_set_latest(request: Request, version_id: int, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    v = db.get(AppVersion, version_id)
+    if v is None:
+        raise HTTPException(404)
+    db.query(AppVersion).update({"is_latest": False})
+    v.is_latest = True
+    db.commit()
+    return redirect("/admin/apps", f"已把 {v.version_name} 设为最新版本")
+
+
+@router.post("/apps/{version_id}/delete")
+async def apps_delete(request: Request, version_id: int, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    v = db.get(AppVersion, version_id)
+    if v is None:
+        raise HTTPException(404)
+    was_latest = v.is_latest
+    try:
+        (Path(get_settings().apk_root) / v.apk_path).unlink(missing_ok=True)
+    except OSError:
+        pass
+    db.delete(v)
+    db.commit()
+    if was_latest:
+        nxt = db.query(AppVersion).order_by(AppVersion.version_code.desc()).first()
+        if nxt:
+            nxt.is_latest = True
+            db.commit()
+    return redirect("/admin/apps", "已删除该版本")
+
+
+# ---------------- helpers used by routers (unused import guard) ----------------
+_ = shutil, FileResponse, decode_token

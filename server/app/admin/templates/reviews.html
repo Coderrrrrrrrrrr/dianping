@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% set section='reviews' %}
+{% block title %}点评{% endblock %}
+{% block content %}
+<h1>点评</h1>
+<form class="toolbar" method="get">
+  <input type="text" name="q" value="{{ q }}" placeholder="搜索点评内容">
+  <select name="ai" style="max-width:160px"><option value="">AI 全部</option><option value="done" {{ 'selected' if ai=='done' }}>已完成</option><option value="pending" {{ 'selected' if ai=='pending' }}>评分中</option><option value="failed" {{ 'selected' if ai=='failed' }}>失败</option></select>
+  <label style="margin:0"><input type="checkbox" name="flagged" value="1" {{ 'checked' if flagged }} style="width:auto"> 只看广告嫌疑</label>
+  <button class="btn">筛选</button>
+</form>
+<table>
+  <tr><th>#</th><th>店铺</th><th>作者</th><th>内容</th><th>人均</th><th>AI 分</th><th>标签</th><th>状态</th><th>赞/评</th><th>时间</th></tr>
+  {% for r in rows %}
+  <tr>
+    <td><a href="/admin/reviews/{{ r.id }}">{{ r.id }}</a></td>
+    <td>{{ r.shop.name if r.shop else '—' }}</td>
+    <td>{{ r.author.nickname if r.author else '—' }}</td>
+    <td>{{ r.content[:70] }}{% if r.content|length > 70 %}…{% endif %}</td>
+    <td>{{ r.price_per_person or '—' }}</td>
+    <td class="score">{{ r.ai_score if r.ai_score is not none else '—' }}{% if r.ai_overridden %} <span class="badge brand">人工</span>{% endif %}</td>
+    <td>{% for t in (r.ai_tags or [])[:4] %}<span class="badge">{{ t }}</span> {% endfor %}</td>
+    <td>{% if r.ai_status=='pending' %}<span class="badge warn">评分中</span>{% elif r.ai_status=='failed' %}<span class="badge err">失败</span>{% else %}<span class="badge ok">完成</span>{% endif %}
+        {% for f in (r.ai_flags or []) %}<span class="badge err">{{ f }}</span>{% endfor %}
+        {% if r.status!='active' %}<span class="badge err">{{ r.status }}</span>{% endif %}</td>
+    <td>{{ r.like_count }} / {{ r.comment_count }}</td>
+    <td class="muted">{{ r.created_at.strftime('%m-%d %H:%M') }}</td>
+  </tr>
+  {% else %}<tr><td colspan="10" class="muted">没有匹配的点评</td></tr>{% endfor %}
+</table>
+{% endblock %}

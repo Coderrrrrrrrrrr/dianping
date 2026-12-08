@@ -1,0 +1,165 @@
+"""Dict builders for API responses (keeps the routers small and the shapes explicit)."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from .models import (
+    AppVersion,
+    Category,
+    Favorite,
+    Notification,
+    Review,
+    ReviewComment,
+    Shop,
+    User,
+)
+
+
+def _iso(dt: datetime | None) -> str | None:
+    if not dt:
+        return None
+    if dt.tzinfo is None:  # SQLite returns naive datetimes; we always store UTC
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def user_public(u: User) -> dict:
+    return {"id": u.id, "nickname": u.nickname, "avatar": u.avatar, "bio": u.bio, "created_at": _iso(u.created_at)}
+
+
+def user_private(u: User) -> dict:
+    d = user_public(u)
+    d.update(
+        {
+            "username": u.username,
+            "real_name": u.real_name,
+            "phone": u.phone,
+            "wechat": u.wechat,
+            "is_admin": u.is_admin,
+        }
+    )
+    return d
+
+
+def user_admin(u: User, review_count: int, favorite_count: int) -> dict:
+    d = user_private(u)
+    d.update(
+        {
+            "is_banned": u.is_banned,
+            "last_login_at": _iso(u.last_login_at),
+            "review_count": review_count,
+            "favorite_count": favorite_count,
+        }
+    )
+    return d
+
+
+def category(c: Category) -> dict:
+    return {"id": c.id, "name": c.name, "emoji": c.emoji, "dims": list(c.dims or []), "sort": c.sort}
+
+
+def shop_summary(s: Shop, distance_m: float | None = None) -> dict:
+    cover = s.photos[0].path if s.photos else None
+    cover_thumb = s.photos[0].thumb if s.photos else None
+    return {
+        "id": s.id,
+        "name": s.name,
+        "cover": cover,
+        "cover_thumb": cover_thumb,
+        "category": {"id": s.category.id, "name": s.category.name, "emoji": s.category.emoji} if s.category else None,
+        "address": s.address,
+        "city": s.city,
+        "district": s.district,
+        "lat": s.lat,
+        "lng": s.lng,
+        "ai_score": s.ai_score,
+        "ai_dims": s.ai_dims or {},
+        "tags": list(s.profile_tags or [])[:5],
+        "review_count": s.review_count,
+        "favorite_count": s.favorite_count,
+        "distance_m": round(distance_m) if distance_m is not None else None,
+    }
+
+
+def shop_detail(s: Shop, favorite: Favorite | None, my_review_id: int | None, viewer_is_admin: bool) -> dict:
+    d = shop_summary(s)
+    d.update(
+        {
+            "phone": s.phone,
+            "business_hours": s.business_hours,
+            "photos": [{"path": p.path, "thumb": p.thumb} for p in s.photos],
+            "favorited": favorite.kind if favorite else None,
+            "my_review_id": my_review_id,
+            "created_at": _iso(s.created_at),
+            "created_by": s.created_by,
+            "status": s.status if viewer_is_admin else "active",
+            "baidu_uid": s.baidu_uid,
+            "all_tags": list(s.profile_tags or []),
+        }
+    )
+    return d
+
+
+def review(r: Review, viewer_id: int | None, liked: bool) -> dict:
+    return {
+        "id": r.id,
+        "shop": {"id": r.shop.id, "name": r.shop.name} if r.shop else None,
+        "author": user_public(r.author),
+        "content": r.content,
+        "price_per_person": r.price_per_person,
+        "photos": [{"path": p.path, "thumb": p.thumb} for p in r.photos],
+        "ai_status": r.ai_status,
+        "ai_score": r.ai_score,
+        "ai_dims": r.ai_dims or {},
+        "ai_tags": list(r.ai_tags or []),
+        "ai_price": r.ai_price,
+        "ai_flags": list(r.ai_flags or []),
+        "ai_overridden": r.ai_overridden,
+        "like_count": r.like_count,
+        "comment_count": r.comment_count,
+        "liked": liked,
+        "can_edit": viewer_id == r.user_id,
+        "status": r.status,
+        "created_at": _iso(r.created_at),
+        "updated_at": _iso(r.updated_at),
+    }
+
+
+def comment(c: ReviewComment) -> dict:
+    return {
+        "id": c.id,
+        "review_id": c.review_id,
+        "author": user_public(c.author),
+        "content": c.content,
+        "created_at": _iso(c.created_at),
+    }
+
+
+def notification(n: Notification, comment_text: str | None = None) -> dict:
+    preview = comment_text if (n.type == "comment" and comment_text) else (n.review.content[:60] if n.review and n.review.content else "")
+    return {
+        "id": n.id,
+        "type": n.type,
+        "actor": user_public(n.actor) if n.actor else None,
+        "review_id": n.review_id,
+        "shop": {"id": n.review.shop.id, "name": n.review.shop.name} if n.review and n.review.shop else None,
+        "comment_id": n.comment_id,
+        "preview": preview,
+        "is_read": n.is_read,
+        "created_at": _iso(n.created_at),
+    }
+
+
+def app_version(v: AppVersion, base_url: str) -> dict:
+    return {
+        "id": v.id,
+        "version_name": v.version_name,
+        "version_code": v.version_code,
+        "size": v.size,
+        "sha256": v.sha256,
+        "notes": v.notes,
+        "is_latest": v.is_latest,
+        "is_force": v.is_force,
+        "url": f"{base_url}/apks/{v.apk_path}",
+        "created_at": _iso(v.created_at),
+    }

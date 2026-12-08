@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% set section='home' %}
+{% block title %}概览{% endblock %}
+{% block content %}
+<h1>概览</h1>
+<div class="grid">
+  <div class="stat"><div class="n">{{ counts.users }}</div><div class="l">用户</div></div>
+  <div class="stat"><div class="n">{{ counts.shops }}</div><div class="l">店铺</div></div>
+  <div class="stat"><div class="n">{{ counts.reviews }}</div><div class="l">点评</div></div>
+  <div class="stat"><div class="n">{{ counts.pending_jobs }}</div><div class="l">AI 排队中</div></div>
+  <div class="stat"><div class="n" style="{{ 'color:var(--err)' if counts.failed_jobs }}">{{ counts.failed_jobs }}</div><div class="l">AI 失败任务</div></div>
+  <div class="stat"><div class="n">{{ latest.version_name if latest else '—' }}</div><div class="l">最新 App 版本</div></div>
+</div>
+<h2>最新点评</h2>
+<table>
+  <tr><th>#</th><th>店铺</th><th>作者</th><th>内容</th><th>AI 分</th><th>状态</th><th>时间</th></tr>
+  {% for r in recent_reviews %}
+  <tr>
+    <td><a href="/admin/reviews/{{ r.id }}">{{ r.id }}</a></td>
+    <td>{{ r.shop.name if r.shop else '—' }}</td>
+    <td>{{ r.author.nickname if r.author else '—' }}</td>
+    <td>{{ r.content[:60] }}{% if r.content|length > 60 %}…{% endif %}</td>
+    <td class="score">{{ r.ai_score if r.ai_score is not none else '—' }}</td>
+    <td>{% if r.ai_status=='pending' %}<span class="badge warn">评分中</span>{% elif r.ai_status=='failed' %}<span class="badge err">失败</span>{% else %}<span class="badge ok">完成</span>{% endif %} {% if r.ai_flags and '广告嫌疑' in r.ai_flags %}<span class="badge err">广告嫌疑</span>{% endif %}</td>
+    <td class="muted">{{ r.created_at.strftime('%m-%d %H:%M') }}</td>
+  </tr>
+  {% else %}<tr><td colspan="7" class="muted">还没有点评</td></tr>{% endfor %}
+</table>
+{% endblock %}

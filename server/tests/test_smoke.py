@@ -1,0 +1,186 @@
+"""End-to-end smoke test of the API with an isolated SQLite database."""
+import io
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+os.environ.update(
+    {
+        "XZ_ENV": "development",
+        "XZ_SECRET_KEY": "test-secret",
+        "XZ_DB_PATH": str(ROOT / "data" / "test.db"),
+        "XZ_MEDIA_ROOT": str(ROOT / "data" / "test-media"),
+        "XZ_APK_ROOT": str(ROOT / "data" / "test-apks"),
+        "XZ_ADMIN_USERNAME": "admin",
+        "XZ_ADMIN_PASSWORD": "admin123456",
+        "XZ_AI_MAX_ATTEMPTS": "1",
+        "XZ_AI_POLL_SECONDS": "0.2",
+    }
+)
+for p in (os.environ["XZ_DB_PATH"],):
+    if Path(p).exists():
+        Path(p).unlink()
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.main import app  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+def _png() -> bytes:
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 48), (200, 80, 40)).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_full_flow(client):
+    # health
+    assert client.get("/api/health").json()["ok"]
+
+    # register + login
+    r = client.post(
+        "/api/auth/register",
+        json={"username": "xiaoming", "password": "secret123", "real_name": "王小明", "phone": "13800000000", "wechat": "xm_wx"},
+    )
+    assert r.status_code == 201, r.text
+    tok = r.json()
+    assert tok["user"]["real_name"] == "王小明"
+    h = {"Authorization": f"Bearer {tok['access_token']}"}
+
+    r = client.post("/api/auth/login", json={"username": "xiaoming", "password": "secret123"})
+    assert r.status_code == 200
+    assert client.post("/api/auth/login", json={"username": "xiaoming", "password": "wrong"}).status_code == 401
+
+    # refresh
+    r = client.post("/api/auth/refresh", json={"refresh": tok["refresh_token"]})
+    assert r.status_code == 200
+
+    # categories seeded
+    cats = client.get("/api/categories").json()
+    assert cats and cats[0]["dims"] == ["口味", "环境", "服务", "性价比"]
+    food = cats[0]["id"]
+
+    # second user
+    tok2 = client.post("/api/auth/register", json={"username": "xiaohong", "password": "secret123", "real_name": "李小红"}).json()
+    h2 = {"Authorization": f"Bearer {tok2['access_token']}"}
+
+    # create shop
+    r = client.post(
+        "/api/shops",
+        json={"name": "老王牛肉面", "category_id": food, "address": "南京路 1 号", "city": "上海", "district": "黄浦区", "lat": 31.23, "lng": 121.47, "baidu_uid": "poi-1"},
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    shop = r.json()["shop"]
+    assert shop["name"] == "老王牛肉面"
+    r2 = client.post("/api/shops", json={"name": "老王牛肉面(重复)", "category_id": food, "baidu_uid": "poi-1"}, headers=h)
+    assert r2.status_code == 200 and r2.json()["existing"] is True
+
+    # avatar + shop photo + review with photo
+    r = client.post("/api/auth/avatar", files={"file": ("a.png", _png(), "image/png")}, headers=h)
+    assert r.status_code == 200 and r.json()["avatar"].startswith("/media/avatars/")
+    r = client.post(f"/api/shops/{shop['id']}/photos", files=[("files", ("s.png", _png(), "image/png"))], headers=h)
+    assert r.status_code == 200 and len(r.json()) == 1
+
+    r = client.post(f"/api/shops/{shop['id']}/reviews", json={"content": "牛肉面很好吃，汤头浓郁，环境干净，服务热情，人均四十。", "price_per_person": None}, headers=h)
+    assert r.status_code == 201, r.text
+    review = r.json()
+    assert review["ai_status"] == "pending"
+    r = client.post(f"/api/reviews/{review['id']}/photos", files=[("files", ("r.png", _png(), "image/png"))], headers=h)
+    assert r.status_code == 200 and len(r.json()["photos"]) == 1
+
+    # like / comment / notifications
+    r = client.put(f"/api/reviews/{review['id']}/like", headers=h2)
+    assert r.json() == {"liked": True, "like_count": 1}
+    r = client.post(f"/api/reviews/{review['id']}/comments", json={"content": "下次一起去"}, headers=h2)
+    assert r.status_code == 201
+    r = client.get("/api/notifications", headers=h)
+    assert r.json()["unread_count"] == 2
+    r = client.get(f"/api/reviews/{review['id']}/comments", headers=h2)
+    assert r.json()[0]["content"] == "下次一起去" and r.json()[0]["can_delete"] is True
+    assert client.get(f"/api/reviews/{review['id']}/comments", headers=h).json()[0]["can_delete"] is False
+    r = client.post("/api/notifications/read", json={}, headers=h)
+    assert r.json()["marked"] == 2
+
+    # favorites
+    r = client.put(f"/api/me/favorites/{shop['id']}", json={"kind": "want"}, headers=h2)
+    assert r.json()["favorited"] == "want"
+    r = client.get("/api/me/favorites?kind=want", headers=h2)
+    assert r.json()["total"] == 1
+
+    # shop detail / list / hot / map / similar
+    r = client.get(f"/api/shops/{shop['id']}", headers=h2)
+    assert r.json()["favorited"] == "want" and r.json()["photos"]
+    r = client.get("/api/shops?q=牛肉", headers=h)
+    assert r.json()["total"] == 1
+    assert client.get("/api/shops/hot").json()[0]["id"] == shop["id"]
+    assert client.get("/api/shops/map").json()[0]["name"] == "老王牛肉面"
+    assert client.get(f"/api/shops/{shop['id']}/similar").json() == []
+
+    # AI job fails fast without a key and marks the review
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        st = client.get(f"/api/shops/{shop['id']}/reviews?shop_id={shop['id']}", headers=h)
+        mine = client.get("/api/me/reviews", headers=h).json()["items"]
+        if mine and mine[0]["ai_status"] in ("failed", "done"):
+            break
+        time.sleep(0.3)
+    mine = client.get("/api/me/reviews", headers=h).json()["items"]
+    assert mine[0]["ai_status"] in ("failed", "done"), mine
+
+    # app update check
+    r = client.get("/api/app/latest?version_code=0")
+    assert r.json() == {"update_available": False, "latest": None}
+
+
+def test_scoring_helpers():
+    from app.ai.scoring import build_prompt, normalize_result
+
+    p = build_prompt("{shop_name}|{category}|{dimensions}|{price_per_person}|{review_text}", category="美食", dims=["口味", "环境"], shop_name="面馆", review_text="好吃", price_per_person=None)
+    assert p == "面馆|美食|口味、环境|未填写|好吃"
+    out = normalize_result({"total": 4.7, "dims": {"口味": 5, "环境": "bad", "服务": 3}, "tags": ["辣", "辣", "", "x" * 30], "price_per_person": "88", "flags": []}, ["口味", "环境", "服务"])
+    assert out["total"] == 4.7 and out["dims"] == {"口味": 5.0, "环境": None, "服务": 3.0}
+    assert out["tags"][0] == "辣" and len(out["tags"]) == 2 and out["price_per_person"] == 88
+    with pytest.raises(ValueError):
+        normalize_result({"dims": {}}, [])
+
+
+def test_admin_web(client):
+    # redirect to login when anonymous
+    r = client.get("/admin", follow_redirects=False)
+    assert r.status_code in (302, 303) and "/admin/login" in r.headers["location"]
+    r = client.get("/admin/login")
+    assert r.status_code == 200 and "管理员登录" in r.text
+    # wrong password
+    r = client.post("/admin/login", data={"username": "admin", "password": "nope"}, follow_redirects=False)
+    assert r.status_code == 401
+    # login sets cookie
+    r = client.post("/admin/login", data={"username": "admin", "password": "admin123456"}, follow_redirects=False)
+    assert r.status_code == 303 and "xz_admin" in r.headers.get("set-cookie", "")
+    # pages render
+    for path in ["/admin", "/admin/users", "/admin/shops", "/admin/reviews", "/admin/categories", "/admin/ai", "/admin/apps"]:
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert "小众点评 · 管理后台" in r.text
+    # CSRF: post without token is rejected
+    r = client.post("/admin/ai/retry", data={}, follow_redirects=False)
+    assert r.status_code == 403
+    # with token from cookie: ban xiaohong (id 3: admin is 1) via users page
+    csrf = client.cookies.get("xz_csrf")
+    r = client.post("/admin/users/3/ban", data={"csrf": csrf}, follow_redirects=False)
+    assert r.status_code == 303
+    r = client.post("/api/auth/login", json={"username": "xiaohong", "password": "secret123"})
+    assert r.status_code == 403
+    client.post("/admin/users/3/ban", data={"csrf": csrf}, follow_redirects=False)
+    r = client.post("/api/auth/login", json={"username": "xiaohong", "password": "secret123"})
+    assert r.status_code == 200

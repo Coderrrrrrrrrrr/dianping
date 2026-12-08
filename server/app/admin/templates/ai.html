@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% set section='ai' %}
+{% block title %}AI 评分{% endblock %}
+{% block content %}
+<h1>AI 评分</h1>
+<div class="grid">
+  <div class="stat"><div class="n">{{ counts.get('done', 0) }}</div><div class="l">已完成</div></div>
+  <div class="stat"><div class="n">{{ counts.get('pending', 0) + counts.get('processing', 0) }}</div><div class="l">排队中</div></div>
+  <div class="stat"><div class="n" style="{{ 'color:var(--err)' if counts.get('failed', 0) }}">{{ counts.get('failed', 0) }}</div><div class="l">失败</div></div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">模型与评分规则</h2>
+  <form method="post" action="/admin/ai/settings">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="row">
+      <div><label>模型（如 glm-4-flash）</label><input name="model" value="{{ s.model }}"></div>
+      <div><label>接口地址（OpenAI 兼容，/chat/completions 之前的部分）</label><input name="base_url" value="{{ s.base_url }}"></div>
+      <div style="max-width:120px"><label>temperature</label><input name="temperature" value="{{ s.temperature }}"></div>
+    </div>
+    <label>评分规则（提示词模板，可用变量：{category} {dimensions} {shop_name} {review_text} {price_per_person}；输出 JSON 格式必须保留）</label>
+    <textarea name="rubric" style="min-height:360px">{{ s.rubric }}</textarea>
+    <p><button class="btn brand">保存设置</button> <button class="btn" type="button" onclick="document.querySelector('[name=rubric]').value={{ default_rubric|tojson }}">恢复默认规则（填入编辑框，需再点保存）</button></p>
+    <p class="muted">API Key 只保存在服务器 .env（XZ_AI_API_KEY），不在此处修改。</p>
+  </form>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">批量操作</h2>
+  <form class="inline" method="post" action="/admin/ai/rescore-all" data-confirm="将按当前规则重新给所有未人工改分的点评打分，确定？"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn brand">重新打分全部点评</button></form>
+  <form class="inline" method="post" action="/admin/ai/retry"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">重试全部失败任务</button></form>
+</div>
+
+<h2>任务队列（最近 50 条）</h2>
+<table>
+  <tr><th>#</th><th>类型</th><th>对象</th><th>状态</th><th>尝试</th><th>下次</th><th>错误</th><th>更新时间</th></tr>
+  {% for j in jobs %}
+  <tr>
+    <td>{{ j.id }}</td>
+    <td>{{ '点评打分' if j.kind=='score_review' else '店铺汇总' }}</td>
+    <td>{{ targets.get(j.id, j.target_id) }}</td>
+    <td>{% if j.status=='done' %}<span class="badge ok">完成</span>{% elif j.status=='failed' %}<span class="badge err">失败</span>{% elif j.status=='processing' %}<span class="badge brand">处理中</span>{% else %}<span class="badge warn">排队</span>{% endif %}</td>
+    <td>{{ j.attempts }}</td>
+    <td class="muted">{{ j.next_run_at.strftime('%H:%M:%S') if j.next_run_at else '—' }}</td>
+    <td class="muted" style="max-width:320px">{{ (j.error or '')[:160] }}</td>
+    <td class="muted">{{ j.updated_at.strftime('%m-%d %H:%M:%S') }}</td>
+  </tr>
+  {% else %}<tr><td colspan="8" class="muted">还没有任务</td></tr>{% endfor %}
+</table>
+{% endblock %}

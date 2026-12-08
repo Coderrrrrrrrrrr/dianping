@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% set section='apps' %}
+{% block title %}App 版本{% endblock %}
+{% block content %}
+<h1>App 版本</h1>
+<div class="card">
+  <h2 style="margin-top:0">发布新版本</h2>
+  <form method="post" action="/admin/apps" enctype="multipart/form-data" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div><label>APK 文件</label><input type="file" name="apk" accept=".apk" required></div>
+    <div style="max-width:140px"><label>版本名（如 1.0.0）</label><input name="version_name" placeholder="1.0.0"></div>
+    <div style="max-width:140px"><label>version_code（整数）</label><input name="version_code" placeholder="1" required></div>
+    <div><label>更新说明</label><input name="notes" placeholder="修复了一些问题"></div>
+    <div style="flex:0 0 auto"><label>&nbsp;</label><label style="margin:7px 0"><input type="checkbox" name="is_force" value="1" style="width:auto"> 强制更新</label><button class="btn brand">上传并发布</button></div>
+  </form>
+  <p class="muted">version_code 大于等于现有最新版本时自动设为最新。App 启动时会检查 latest 版本并提示下载。</p>
+</div>
+<table>
+  <tr><th>#</th><th>版本名</th><th>version_code</th><th>大小</th><th>说明</th><th>状态</th><th>下载地址</th><th>时间</th><th>操作</th></tr>
+  {% for v in versions %}
+  <tr>
+    <td>{{ v.id }}</td>
+    <td>{{ v.version_name }}</td>
+    <td>{{ v.version_code }}</td>
+    <td>{{ (v.size / 1024 / 1024)|round(1) }} MB</td>
+    <td style="max-width:260px">{{ v.notes }}</td>
+    <td>{% if v.is_latest %}<span class="badge brand">最新</span>{% endif %} {% if v.is_force %}<span class="badge warn">强制</span>{% endif %}</td>
+    <td class="mono"><a href="{{ base_url }}/apks/{{ v.apk_path }}" target="_blank">/apks/{{ v.apk_path }}</a><div class="muted">{{ v.sha256[:16] }}…</div></td>
+    <td class="muted">{{ v.created_at.strftime('%m-%d %H:%M') }}</td>
+    <td style="white-space:nowrap">
+      {% if not v.is_latest %}<form class="inline" method="post" action="/admin/apps/{{ v.id }}/latest"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm">设为最新</button></form>{% endif %}
+      <form class="inline" method="post" action="/admin/apps/{{ v.id }}/delete" data-confirm="确定删除这个版本的安装包？"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger">删除</button></form>
+    </td>
+  </tr>
+  {% else %}<tr><td colspan="9" class="muted">还没有发布过版本</td></tr>{% endfor %}
+</table>
+{% endblock %}
