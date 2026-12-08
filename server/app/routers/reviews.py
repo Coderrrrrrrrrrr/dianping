@@ -47,6 +47,24 @@ def _liked(db, review_id: int, user_id: int | None) -> bool:
     return db.query(ReviewLike).filter(ReviewLike.review_id == review_id, ReviewLike.user_id == user_id).first() is not None
 
 
+@router.get("/reviews/latest")
+def latest_reviews(db: DbSession, viewer: OptionalUser, limit: int = 10):
+    """Global feed of the newest active reviews (home screen)."""
+    rows = (
+        db.query(Review)
+        .options(joinedload(Review.author), joinedload(Review.shop), joinedload(Review.photos))
+        .filter(Review.status == "active")
+        .order_by(Review.created_at.desc())
+        .limit(max(1, min(limit, 50)))
+        .all()
+    )
+    vid = viewer.id if viewer else None
+    liked_ids = set()
+    if vid is not None and rows:
+        liked_ids = {r[0] for r in db.query(ReviewLike.review_id).filter(ReviewLike.user_id == vid, ReviewLike.review_id.in_([r.id for r in rows])).all()}
+    return [review(r, vid, r.id in liked_ids) for r in rows]
+
+
 @router.post("/shops/{shop_id}/reviews", status_code=201)
 def create_review(shop_id: int, body: ReviewIn, user: CurrentUser, db: DbSession):
     shop = db.get(Shop, shop_id)

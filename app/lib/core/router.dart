@@ -1,0 +1,79 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../core/auth.dart';
+import '../features/auth/login_page.dart';
+import '../features/favorites/favorites_tab.dart';
+import '../features/home/home_tab.dart';
+import '../features/home/shell.dart';
+import '../features/map/map_tab.dart';
+import '../features/me/edit_profile_page.dart';
+import '../features/me/me_tab.dart';
+import '../features/me/my_reviews_page.dart';
+import '../features/messages/messages_tab.dart';
+import '../features/reviews/write_review_page.dart';
+import '../features/shops/poi_picker_page.dart';
+import '../features/shops/shop_detail_page.dart';
+import '../features/shops/shop_edit_page.dart';
+import '../features/shops/shops_page.dart';
+
+final _rootKey = GlobalKey<NavigatorState>();
+final _shellKey = GlobalKey<NavigatorState>();
+
+final routerProvider = Provider<GoRouter>((ref) {
+  final auth = ref.watch(authControllerProvider);
+  return GoRouter(
+    navigatorKey: _rootKey,
+    initialLocation: '/home',
+    refreshListenable: _AuthRefresh(ref),
+    redirect: (context, state) {
+      final loggingIn = state.matchedLocation == '/login';
+      if (!auth.initialized) return loggingIn ? '/home' : null; // stay put while restoring
+      if (!auth.isLoggedIn && !loggingIn) return '/login';
+      if (auth.isLoggedIn && loggingIn) return '/home';
+      return null;
+    },
+    routes: [
+      GoRoute(path: '/login', builder: (_, __) => const LoginPage()),
+      ShellRoute(
+        navigatorKey: _shellKey,
+        builder: (_, __, child) => ShellScaffold(child: child),
+        routes: [
+          GoRoute(path: '/home', builder: (_, __) => const HomeTab(), routes: [
+            GoRoute(path: 'shops', builder: (_, __) => const ShopsPage()),
+          ]),
+          GoRoute(path: '/map', builder: (_, __) => const MapTab()),
+          GoRoute(path: '/favorites', builder: (_, __) => const FavoritesTab()),
+          GoRoute(path: '/messages', builder: (_, __) => const MessagesTab()),
+          GoRoute(path: '/me', builder: (_, __) => const MeTab(), routes: [
+            GoRoute(path: 'reviews', builder: (_, __) => const MyReviewsPage()),
+          ]),
+        ],
+      ),
+      GoRoute(path: '/shops/:id', builder: (_, s) => ShopDetailPage(shopId: int.parse(s.pathParameters['id']!)), routes: [
+        GoRoute(path: 'edit', builder: (_, s) => ShopEditPage(shopId: int.parse(s.pathParameters['id']!))),
+        GoRoute(path: 'review', builder: (_, s) => WriteReviewPage(shopId: int.parse(s.pathParameters['id']!))),
+      ]),
+      GoRoute(path: '/shops/new', builder: (_, s) => ShopEditPage(shopId: null, prefill: s.uri.queryParameters)),
+      GoRoute(path: '/reviews/:id/edit', builder: (_, s) {
+        final q = s.uri.queryParameters;
+        return WriteReviewPage(
+          shopId: int.parse(q['shop_id'] ?? '0'),
+          reviewId: int.parse(s.pathParameters['id']!),
+          initialContent: q['content'] ?? '',
+          initialPrice: double.tryParse(q['price'] ?? ''),
+        );
+      }),
+      GoRoute(path: '/poi-picker', builder: (_, s) => PoiPickerPage(mode: s.uri.queryParameters['mode'] ?? 'review')),
+      GoRoute(path: '/me/edit', builder: (_, __) => const EditProfilePage()),
+    ],
+  );
+});
+
+/// Lets go_router react to auth state changes.
+class _AuthRefresh extends ChangeNotifier {
+  _AuthRefresh(Ref ref) {
+    ref.listen(authControllerProvider.select((s) => (s.isLoggedIn, s.initialized)), (_, __) => notifyListeners());
+  }
+}

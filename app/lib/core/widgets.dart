@@ -1,0 +1,389 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/material.dart';
+
+import '../core/config.dart';
+import '../core/models.dart';
+import '../core/utils.dart';
+import 'theme.dart';
+
+class Avatar extends StatelessWidget {
+  final String? path;
+  final String name;
+  final double radius;
+  const Avatar({super.key, this.path, required this.name, this.radius = 18});
+
+  @override
+  Widget build(BuildContext context) {
+    final url = AppConfig.mediaUrl(path);
+    if (url.isNotEmpty) {
+      return ClipOval(
+        child: CachedNetworkImage(
+          imageUrl: url,
+          width: radius * 2,
+          height: radius * 2,
+          fit: BoxFit.cover,
+          placeholder: (_, __) => CircleAvatar(radius: radius, child: Text(firstChar(name), style: TextStyle(fontSize: radius * 0.9))),
+          errorWidget: (_, __, ___) => CircleAvatar(radius: radius, backgroundColor: XZColors.soft, child: Text(firstChar(name), style: TextStyle(fontSize: radius * 0.9, color: XZColors.primary))),
+        ),
+      );
+    }
+    return CircleAvatar(
+      radius: radius,
+      backgroundColor: XZColors.soft,
+      child: Text(firstChar(name), style: TextStyle(fontSize: radius * 0.9, color: XZColors.primary, fontWeight: FontWeight.w600)),
+    );
+  }
+}
+
+/// AI score badge: "4.6" with a small star, or "评分中" / "暂无评分".
+class ScoreBadge extends StatelessWidget {
+  final double? score;
+  final String? status;
+  final double size;
+  const ScoreBadge({super.key, this.score, this.status, this.size = 16});
+
+  @override
+  Widget build(BuildContext context) {
+    if (score == null) {
+      final pending = status == 'pending';
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(color: pending ? XZColors.soft : Colors.grey.shade200, borderRadius: BorderRadius.circular(6)),
+        child: Text(pending ? 'AI 评分中…' : '暂无评分', style: TextStyle(fontSize: size * 0.75, color: pending ? XZColors.primary : Colors.grey)),
+      );
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(color: XZColors.primary, borderRadius: BorderRadius.circular(7)),
+      child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.center, children: [
+        Icon(Icons.auto_awesome, size: size * 0.8, color: Colors.amber),
+        const SizedBox(width: 2),
+        Text(score!.toStringAsFixed(1), style: TextStyle(fontSize: size * 0.9, color: Colors.white, fontWeight: FontWeight.w700, height: 1.1)),
+      ]),
+    );
+  }
+}
+
+class DimBars extends StatelessWidget {
+  final Map<String, dynamic> dims;
+  const DimBars({super.key, required this.dims});
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = dims.entries.where((e) => e.value != null).toList();
+    if (entries.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: entries.map((e) {
+        final v = ((e.value as num?) ?? 0).toDouble();
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(
+            children: [
+              SizedBox(width: 52, child: Text(e.key, style: const TextStyle(fontSize: 12, color: Colors.black54))),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: LinearProgressIndicator(value: v / 5, minHeight: 6, backgroundColor: XZColors.soft, valueColor: const AlwaysStoppedAnimation(XZColors.primary)),
+                ),
+              ),
+              SizedBox(width: 36, child: Text(v.toStringAsFixed(1), textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
+            ],
+          ),
+        );
+      }).toList(),
+    );
+  }
+}
+
+class TagChips extends StatelessWidget {
+  final List<String> tags;
+  final int max;
+  const TagChips({super.key, required this.tags, this.max = 6});
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = tags.take(max).toList();
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      children: shown
+          .map((t) => Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(color: XZColors.soft, borderRadius: BorderRadius.circular(999)),
+                child: Text(t, style: const TextStyle(fontSize: 11, color: XZColors.primaryDark)),
+              ))
+          .toList(),
+    );
+  }
+}
+
+class ShopCard extends StatelessWidget {
+  final Shop shop;
+  final VoidCallback? onTap;
+  const ShopCard({super.key, required this.shop, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final thumb = AppConfig.mediaUrl(shop.coverThumb ?? shop.cover);
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: thumb.isEmpty
+                  ? Container(width: 84, height: 84, color: XZColors.soft, child: const Icon(Icons.storefront, color: XZColors.primary))
+                  : CachedNetworkImage(imageUrl: thumb, width: 84, height: 84, fit: BoxFit.cover),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Expanded(child: Text(shop.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
+                    ScoreBadge(score: shop.aiScore),
+                  ]),
+                  const SizedBox(height: 4),
+                  Row(children: [
+                    if (shop.category != null) Text('${shop.category!.emoji} ${shop.category!.name}', style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                    if (shop.distanceM != null) ...[const SizedBox(width: 8), Text(fmtDistance(shop.distanceM), style: const TextStyle(fontSize: 12, color: Colors.black54))],
+                    const Spacer(),
+                    Text('${shop.reviewCount} 条点评', style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                  ]),
+                  if (shop.address.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(shop.address, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.black45)),
+                  ],
+                  if (shop.tags.isNotEmpty) ...[const SizedBox(height: 6), TagChips(tags: shop.tags, max: 4)],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class PhotoGrid extends StatelessWidget {
+  final List<Map<String, String>> photos;
+  final double maxCrossAxis;
+  const PhotoGrid({super.key, required this.photos, this.maxCrossAxis = 110});
+
+  @override
+  Widget build(BuildContext context) {
+    if (photos.isEmpty) return const SizedBox.shrink();
+    final width = MediaQuery.sizeOf(context).width;
+    final cross = width < 420 ? 3 : 4;
+    return GridView.count(
+      crossAxisCount: cross,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      mainAxisSpacing: 4,
+      crossAxisSpacing: 4,
+      children: [
+        for (final p in photos)
+          GestureDetector(
+            onTap: () => showPhotoViewer(context, photos, photos.indexOf(p)),
+            child: CachedNetworkImage(
+              imageUrl: AppConfig.mediaUrl(p['thumb']?.isEmpty == true ? p['path'] : p['thumb']),
+              fit: BoxFit.cover,
+              placeholder: (_, __) => Container(color: XZColors.soft),
+              errorWidget: (_, __, ___) => Container(color: Colors.grey.shade200, child: const Icon(Icons.broken_image_outlined)),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+void showPhotoViewer(BuildContext context, List<Map<String, String>> photos, int index) {
+  final urls = photos.map((p) => AppConfig.mediaUrl(p['path'])).toList();
+  final controller = PageController(initialPage: index);
+  showDialog(
+    context: context,
+    barrierColor: Colors.black,
+    builder: (_) => Dialog(
+      insetPadding: EdgeInsets.zero,
+      backgroundColor: Colors.transparent,
+      child: Stack(
+        children: [
+          PageView.builder(
+            controller: controller,
+            itemCount: urls.length,
+            itemBuilder: (_, i) => InteractiveViewer(
+              maxScale: 4,
+              child: Center(child: CachedNetworkImage(imageUrl: urls[i])),
+            ),
+          ),
+          Positioned(
+            top: MediaQuery.of(context).padding.top + 8,
+            right: 12,
+            child: IconButton(icon: const Icon(Icons.close, color: Colors.white), onPressed: () => Navigator.of(context).pop()),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class SectionTitle extends StatelessWidget {
+  final String title;
+  final Widget? trailing;
+  const SectionTitle({super.key, required this.title, this.trailing});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+      child: Row(children: [
+        Container(width: 4, height: 16, decoration: BoxDecoration(color: XZColors.primary, borderRadius: BorderRadius.circular(2))),
+        const SizedBox(width: 8),
+        Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        const Spacer(),
+        ?trailing,
+      ]),
+    );
+  }
+}
+
+class EmptyView extends StatelessWidget {
+  final String text;
+  final IconData icon;
+  const EmptyView({super.key, required this.text, this.icon = Icons.inbox_outlined});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 48, color: Colors.grey.shade400),
+        const SizedBox(height: 10),
+        Text(text, style: TextStyle(color: Colors.grey.shade600)),
+      ]),
+    );
+  }
+}
+
+class ErrorView extends StatelessWidget {
+  final String message;
+  final VoidCallback? onRetry;
+  const ErrorView({super.key, required this.message, this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.cloud_off, size: 44, color: Colors.grey),
+          const SizedBox(height: 10),
+          Text(message, textAlign: TextAlign.center, style: const TextStyle(color: Colors.black54)),
+          const SizedBox(height: 12),
+          if (onRetry != null) OutlinedButton(onPressed: onRetry, child: const Text('重试')),
+        ]),
+      ),
+    );
+  }
+}
+
+class ReviewTile extends StatelessWidget {
+  final Review review;
+  final VoidCallback? onTapShop;
+  final VoidCallback? onTapLike;
+  final VoidCallback? onTapComment;
+  final VoidCallback? onTapAuthor;
+  const ReviewTile({super.key, required this.review, this.onTapShop, this.onTapLike, this.onTapComment, this.onTapAuthor});
+
+  @override
+  Widget build(BuildContext context) {
+    final r = review;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          GestureDetector(onTap: onTapAuthor, child: Avatar(path: r.author.avatar, name: r.author.nickname, radius: 16)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(r.author.nickname, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+              Text(fmtTimeAgo(r.createdAt), style: const TextStyle(fontSize: 11, color: Colors.black45)),
+            ]),
+          ),
+          ScoreBadge(score: r.aiScore, status: r.aiStatus),
+        ]),
+        if (r.shop != null && onTapShop != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: InkWell(
+              onTap: onTapShop,
+              child: Row(children: [
+                const Icon(Icons.storefront, size: 14, color: XZColors.primary),
+                const SizedBox(width: 4),
+                Text(r.shop!['name'].toString(), style: const TextStyle(color: XZColors.primary, fontSize: 13, fontWeight: FontWeight.w500)),
+              ]),
+            ),
+          ),
+        if (r.content.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: SelectableText(r.content, style: const TextStyle(fontSize: 14.5, height: 1.45))),
+        if (r.photos.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: PhotoGrid(photos: r.photos)),
+        if (r.pricePerPerson != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('人均 ${fmtPrice(r.pricePerPerson)}', style: const TextStyle(fontSize: 12, color: Colors.black54))),
+        if (r.aiTags.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: TagChips(tags: r.aiTags, max: 5)),
+        if (r.aiFlags.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Row(children: [
+              const Icon(Icons.flag_outlined, size: 14, color: Colors.orange),
+              const SizedBox(width: 4),
+              Text(r.aiFlags.join('、'), style: const TextStyle(fontSize: 12, color: Colors.orange)),
+            ]),
+          ),
+        if (r.aiStatus == 'pending')
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Row(children: [
+              const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
+              const SizedBox(width: 8),
+              Text('AI 正在给这条点评打分…', style: const TextStyle(fontSize: 12, color: Colors.black45)),
+            ]),
+          ),
+        Row(children: [
+          TextButton.icon(
+            onPressed: onTapLike,
+            icon: Icon(r.liked ? Icons.favorite : Icons.favorite_border, size: 18, color: r.liked ? Colors.red : Colors.black54),
+            label: Text(r.likeCount > 0 ? '${r.likeCount}' : '赞', style: TextStyle(color: r.liked ? Colors.red : Colors.black54)),
+          ),
+          TextButton.icon(
+            onPressed: onTapComment,
+            icon: const Icon(Icons.chat_bubble_outline, size: 18, color: Colors.black54),
+            label: Text(r.commentCount > 0 ? '${r.commentCount}' : '评论', style: const TextStyle(color: Colors.black54)),
+          ),
+          if (r.aiOverridden)
+            Padding(padding: const EdgeInsets.only(left: 8), child: Text('人工改分', style: TextStyle(fontSize: 11, color: Colors.grey.shade500))),
+        ]),
+      ]),
+    );
+  }
+}
+
+void toast(BuildContext context, String message) {
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message), behavior: SnackBarBehavior.floating, duration: const Duration(seconds: 2)));
+}
+
+Future<bool> confirm(BuildContext context, {required String title, String? message, String ok = '确定'}) async {
+  final r = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: message == null ? null : Text(message),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ok)),
+      ],
+    ),
+  );
+  return r ?? false;
+}

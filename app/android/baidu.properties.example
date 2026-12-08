@@ -1,0 +1,5 @@
+# Baidu Map Android AKs (百度地图开放平台 → 控制台 → 应用管理 → 创建应用，应用类型「Android 手机端」)
+# debug.ak  : 发布版开发安全码填 包名;调试版SHA1  （调试版 SHA1 见 release/keystore-backup/README.txt）
+# release.ak: 发布版开发安全码填 包名;发布版SHA1  （包名 com.xiaozhong.dianping）
+debug.ak=
+release.ak=

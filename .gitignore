@@ -1,7 +1,9 @@
 # --- secrets & local-only files ---
 deploy/.secret/
 app/android/key.properties
+app/android/baidu.properties
 app/android/keystore/
+app/.idea/
 release/keystore-backup/
 server/.env
 *.jks
@@ -30,5 +32,7 @@ server/media-test/
 release/*.apk
 release/*.sha256
 *.log
+deploy/.tmp/
+deploy/.uv-cache/
 .DS_Store
 Thumbs.db
