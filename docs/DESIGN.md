@@ -98,12 +98,20 @@ users · categories(name, dims) · shops(name, category, address, city, district
 - HTTPS 强制；JWT 密钥、智谱 Key、百度 AK 均在服务器 `/opt/xiaozhong/.env`（权限 600）。
 - 上传：仅图片（Pillow 校验），单张 ≤ 10 MB，服务端重编码并生成缩略图；APK 仅管理员可上传。
 - 备份：每日 `xz-backup.timer` 打包 `db + media + .env` 到 `/var/backups/xiaozhong/`，保留 14 天。
-- 日志：`journalctl -u xiaozhong`。
+- 日志：`docker logs xiaozhong`。
 - 部署方式：本机 `deploy/scripts/` 通过 SSH（plink/pscp）上传并执行。
 
-## 8. 待用户完成
+## 8. 实际部署（2026-12-09）
 
-- [ ] 域名控制台新增 A 记录：`xz.justbuy.cloud → 47.109.27.231`
-- [ ] 百度地图开放平台：创建 **Android 端** AK（包名 `com.xiaozhong.dianping`，SHA1 见 `release/keystore-backup/README.txt`）
-- [ ] 提供智谱 API Key（填入服务器 `.env`）
-- [ ] 手机换数据线后重新连接，读取 Android 版本
+- **服务器**：腾讯云 106.54.232.48（CentOS 7 + 宝塔）。域名备案在腾讯云，阿里云那台因未接入备案被拦截，已改用腾讯云。
+- 运行方式：Docker（`python:3.11-slim`，宿主机自带 Python 缺 ssl 模块），容器 `xiaozhong` 监听 127.0.0.1:8010，宝塔 nginx 反代 + Let's Encrypt（`xz.justbuy.cloud`，自动续期 cron）。
+- 客户端构建：Flutter 3.47.2 / AGP 9.1 / Gradle 9.3.1 / JDK 25；百度地图插件 `flutter_baidu_mapapi_map 4.0.3`；签名证书 SHA1 `C4:81:34:AE:…:DC:46`。
+- 首个版本 1.0.0(1) 已发布：`https://xz.justbuy.cloud/apks/1-33804ecffba1e14ac3de97047f1716ae.apk`。
+
+## 9. 待用户完成
+
+- [x] DNS `xz.justbuy.cloud → 106.54.232.48`，HTTPS 已签发
+- [ ] 百度地图 **Android 端** AK（包名 `com.xiaozhong.dianping`，SHA1 见 `release/keystore-backup/README.txt`）→ 填入 `app/android/baidu.properties` 后重新打包
+- [ ] 百度地图 **服务端** AK → `deploy/scripts/set-env.ps1 -Name XZ_BAIDU_SERVER_AK`
+- [ ] 智谱 API Key → `deploy/scripts/set-env.ps1 -Name XZ_AI_API_KEY`
+- [ ] 三星 S8 换数据线后重新连接，真机验证

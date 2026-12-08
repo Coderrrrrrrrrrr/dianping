@@ -127,7 +127,7 @@ server {
     listen 80;
     listen [::]:80;
     server_name $DOMAIN;
-    client_max_body_size 25m;
+    client_max_body_size 256m;
 
     location ^~ /.well-known/acme-challenge/ {
         root $ACME_ROOT;
