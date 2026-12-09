@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_baidu_mapapi_base/flutter_baidu_mapapi_base.dart' show BMFCoordinate;
 import 'package:flutter_baidu_mapapi_map/flutter_baidu_mapapi_map.dart';
@@ -133,6 +134,17 @@ class _MapTabState extends ConsumerState<MapTab> {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
                 child: ErrorView(message: errorMessage(markers.error!), onRetry: () => ref.invalidate(mapMarkersProvider)),
+              ),
+            ),
+          if (kDebugMode && markers.hasValue)
+            Positioned(
+              left: 12,
+              right: 12,
+              top: 70,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.92), borderRadius: BorderRadius.circular(10)),
+                child: const Text('调试包：地图需要配置百度地图 Android 端 AK（app/android/baidu.properties），否则为空白', style: TextStyle(fontSize: 12, color: Colors.black54)),
               ),
             ),
           if (_selected != null)

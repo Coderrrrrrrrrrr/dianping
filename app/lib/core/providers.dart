@@ -262,9 +262,21 @@ final mapMarkersProvider = FutureProvider.autoDispose<List<MapMarker>>((ref) => 
 final shopDetailProvider = FutureProvider.autoDispose.family<Shop, int>((ref, id) => ref.watch(apiServiceProvider).shopDetail(id));
 final shopReviewsProvider = FutureProvider.autoDispose.family<Paged<Review>, (int, int)>((ref, key) => ref.watch(apiServiceProvider).shopReviews(key.$1, page: key.$2));
 final similarProvider = FutureProvider.autoDispose.family<List<Shop>, int>((ref, id) => ref.watch(apiServiceProvider).similarShops(id));
-final favoritesProvider = FutureProvider.autoDispose.family<Paged<Shop>, String>((ref, kind) => ref.watch(apiServiceProvider).favorites(kind));
-final myReviewsProvider = FutureProvider.autoDispose.family<Paged<Review>, int>((ref, page) => ref.watch(apiServiceProvider).userReviews(ref.watch(authUserIdProvider) ?? 0, page: page));
-final notificationsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => ref.watch(apiServiceProvider).notifications());
+// ---- auth-scoped providers: return empty data while logged out (never fire anonymous requests) ----
+Map<String, dynamic> _emptyNotifications() => {"items": [], "unread_count": 0, "total": 0, "page": 1, "page_size": 30, "has_more": false};
+
+final favoritesProvider = FutureProvider.autoDispose.family<Paged<Shop>, String>((ref, kind) async {
+  if (!ref.watch(authControllerProvider).isLoggedIn) return const Paged(items: [], total: 0, page: 1, pageSize: 50, hasMore: false);
+  return ref.watch(apiServiceProvider).favorites(kind);
+});
+final myReviewsProvider = FutureProvider.autoDispose.family<Paged<Review>, int>((ref, page) async {
+  if (!ref.watch(authControllerProvider).isLoggedIn) return const Paged(items: [], total: 0, page: 1, pageSize: 20, hasMore: false);
+  return ref.watch(apiServiceProvider).userReviews(ref.watch(authUserIdProvider) ?? 0, page: page);
+});
+final notificationsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+  if (!ref.watch(authControllerProvider).isLoggedIn) return _emptyNotifications();
+  return ref.watch(apiServiceProvider).notifications();
+});
 
 final authUserIdProvider = Provider<int?>((ref) => ref.watch(authControllerProvider.select((s) => s.user?.id)));
 

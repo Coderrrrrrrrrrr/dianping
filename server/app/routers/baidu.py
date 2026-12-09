@@ -54,19 +54,29 @@ def place_search(user: CurrentUser, q: str, city: str | None = None, lat: float 
     items = []
     for p in data.get("results") or []:
         loc = p.get("location") or {}
+        name = (p.get("name") or "").strip()
+        city = (p.get("city") or "").strip()
+        province = (p.get("province") or "").strip()
+        area = (p.get("area") or p.get("district") or "").strip()
+        # Nationwide queries return province/city aggregate rows (name == city/province) that are not places.
+        if not name or name in (city, province, area) or (name.endswith(("省", "市", "自治区")) and not p.get("uid")):
+            continue
+        if loc.get("lat") is None or loc.get("lng") is None:
+            continue
+        detail = p.get("detail_info") if isinstance(p.get("detail_info"), dict) else {}
         items.append(
             {
-                "name": p.get("name"),
+                "name": name,
                 "address": p.get("address"),
-                "province": p.get("province"),
-                "city": p.get("city"),
-                "district": p.get("area") or p.get("district"),
+                "province": province,
+                "city": city,
+                "district": area,
                 "lat": loc.get("lat"),
                 "lng": loc.get("lng"),
                 "uid": p.get("uid"),
                 "phone": p.get("telephone"),
-                "tag": p.get("detail_info", {}).get("tag") if isinstance(p.get("detail_info"), dict) else None,
-                "price": p.get("detail_info", {}).get("price") if isinstance(p.get("detail_info"), dict) else None,
+                "tag": detail.get("tag"),
+                "price": detail.get("price"),
             }
         )
     return {"items": items}

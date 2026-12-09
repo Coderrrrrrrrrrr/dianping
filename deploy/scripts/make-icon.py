@@ -82,6 +82,9 @@ fg = glyph(fg, 470)
 fg = star(fg, SIZE * 0.70, SIZE * 0.33, SIZE * 0.06)
 fg.save(OUT / "app_icon_fg.png")
 
-# splash branding (used on the login screen)
-gradient(1200, None).crop((0, 0, 1200, 1200)).resize((600, 600)).save(OUT / "brand.png")
+# splash / login branding: rounded gradient tile with the glyph and star
+brand = gradient(1200, 260)
+brand = glyph(brand, 720)
+brand = star(brand, 1200 * 0.80, 1200 * 0.22, 1200 * 0.075)
+brand.resize((600, 600), Image.LANCZOS).save(OUT / "brand.png")
 print("icons written to", OUT)

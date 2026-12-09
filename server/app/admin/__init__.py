@@ -25,6 +25,7 @@ from ..models import (
     Category,
     Favorite,
     Notification,
+    RefreshToken,
     Review,
     ReviewComment,
     ReviewLike,
@@ -203,9 +204,12 @@ async def user_delete(request: Request, user_id: int, _=Depends(require_admin)):
         delete_media(r.path)
     db.query(ReviewLike).filter(ReviewLike.user_id == user_id).delete()
     db.query(Notification).filter(or_(Notification.user_id == user_id, Notification.actor_user_id == user_id)).delete()
-    db.query(ReviewComment).filter(ReviewComment.user_id == user_id).update({"status": "deleted", "content": "（用户已注销）"})
+    db.query(ReviewComment).filter(ReviewComment.user_id == user_id).delete()
+    db.query(RefreshToken).filter(RefreshToken.user_id == user_id).delete()
     db.query(Favorite).filter(Favorite.user_id == user_id).delete()
     db.query(Review).filter(Review.user_id == user_id).delete()
+    # shops the user created stay, but no longer point at the account
+    db.query(Shop).filter(Shop.created_by == user_id).update({"created_by": None})
     delete_media(u.avatar)
     db.delete(u)
     db.commit()

@@ -65,6 +65,17 @@ def latest_reviews(db: DbSession, viewer: OptionalUser, limit: int = 10):
     return [review(r, vid, r.id in liked_ids) for r in rows]
 
 
+@router.get("/shops/{shop_id}/reviews")
+def shop_reviews(shop_id: int, db: DbSession, viewer: OptionalUser, page: int = 1, page_size: int = 20):
+    """Paginated active reviews of a shop, newest first."""
+    q = db.query(Review).options(joinedload(Review.author), joinedload(Review.photos)).filter(Review.shop_id == shop_id, Review.status == "active")
+    total = q.count()
+    rows = q.order_by(Review.created_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
+    vid = viewer.id if viewer else None
+    liked = {r[0] for r in db.query(ReviewLike.review_id).filter(ReviewLike.user_id == vid, ReviewLike.review_id.in_([r.id for r in rows])).all()} if (vid and rows) else set()
+    return {"items": [review(r, vid, r.id in liked) for r in rows], "total": total, "page": page, "page_size": page_size, "has_more": page * page_size < total}
+
+
 @router.post("/shops/{shop_id}/reviews", status_code=201)
 def create_review(shop_id: int, body: ReviewIn, user: CurrentUser, db: DbSession):
     shop = db.get(Shop, shop_id)

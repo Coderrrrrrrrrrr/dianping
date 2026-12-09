@@ -19,6 +19,8 @@ class MeTab extends ConsumerWidget {
     final user = ref.watch(authControllerProvider).user;
     final myReviews = ref.watch(myReviewsProvider(1));
     final update = ref.watch(updateControllerProvider);
+    final wantCount = ref.watch(favoritesProvider('want')).value?.total;
+    final beenCount = ref.watch(favoritesProvider('been')).value?.total;
     if (user == null) return const SizedBox.shrink();
     final reviewCount = myReviews.value?.total ?? user.reviewCount;
     return Scaffold(
@@ -52,8 +54,8 @@ class MeTab extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Row(children: [
               _Stat(label: '点评', value: '$reviewCount', onTap: () => context.push('/me/reviews')),
-              _Stat(label: '想去', value: null, onTap: () => context.push('/favorites')),
-              _Stat(label: '去过', value: null, onTap: () => context.push('/favorites')),
+              _Stat(label: '想去', value: wantCount?.toString(), onTap: () => context.push('/favorites')),
+              _Stat(label: '去过', value: beenCount?.toString(), onTap: () => context.push('/favorites')),
             ]),
           ),
           const SizedBox(height: 8),

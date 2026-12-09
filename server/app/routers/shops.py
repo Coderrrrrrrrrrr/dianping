@@ -151,7 +151,8 @@ def map_shops(db: DbSession, min_lat: float | None = None, max_lat: float | None
 def shop_detail_endpoint(shop_id: int, db: DbSession, user: OptionalUser):
     shop = _load_shop(db, shop_id)
     fav, mine = _favorite_and_my_review(db, shop.id, user)
-    return shop_detail(shop, fav, mine, bool(user and user.is_admin))
+    pending = db.query(func.count(Review.id)).filter(Review.shop_id == shop_id, Review.status == "active", Review.ai_status == "pending").scalar() or 0
+    return shop_detail(shop, fav, mine, bool(user and user.is_admin), ai_pending=pending)
 
 
 @router.get("/shops/{shop_id}/similar")

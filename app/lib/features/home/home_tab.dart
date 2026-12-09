@@ -87,7 +87,7 @@ class HomeTab extends ConsumerWidget {
                   ),
                 ),
               ),
-              const SectionTitle(title: '热门榜', trailing: Text('AI 综合评分 × 热度', style: TextStyle(fontSize: 11, color: Colors.grey))),
+              const SliverToBoxAdapter(child: SectionTitle(title: '热门榜', trailing: Text('AI 综合评分 × 热度', style: TextStyle(fontSize: 11, color: Colors.grey)))),
               hot.when(
                 data: (shops) => shops.isEmpty
                     ? const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(24), child: EmptyView(text: '还没有店铺上榜，去写第一条点评吧', icon: Icons.local_fire_department_outlined)))
@@ -124,7 +124,7 @@ class HomeTab extends ConsumerWidget {
                 error: (e, _) => SliverToBoxAdapter(child: ErrorView(message: errorMessage(e), onRetry: () => ref.invalidate(hotShopsProvider))),
               ),
               SliverToBoxAdapter(child: Container(height: 8, color: XZColors.bg)),
-              const SectionTitle(title: '最新点评'),
+              const SliverToBoxAdapter(child: SectionTitle(title: '最新点评')),
               latest.when(
                 data: (reviews) => reviews.isEmpty
                     ? const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(24), child: EmptyView(text: '还没有点评')))

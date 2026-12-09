@@ -133,7 +133,7 @@ class _ShopEditPageState extends ConsumerState<ShopEditPage> {
       if (!mounted) return;
       final mode = widget.prefill['mode'];
       if (widget.shopId == null && mode == 'review') {
-        context.pushReplacement('/shops/$shopId/review');
+        context.pushReplacement('/shops/$shopId/review?from=new');
       } else {
         context.pushReplacement('/shops/$shopId');
       }
@@ -158,12 +158,29 @@ class _ShopEditPageState extends ConsumerState<ShopEditPage> {
             TextFormField(controller: _name, decoration: const InputDecoration(labelText: '店铺名称', prefixIcon: Icon(Icons.storefront_outlined)), validator: (v) => (v == null || v.trim().isEmpty) ? '请填写店名' : null),
             const SizedBox(height: 12),
             DropdownButtonFormField<int>(
-              key: ValueKey(_categoryId),
+              key: ValueKey('cat-$_categoryId'),
               initialValue: _categoryId,
+              isExpanded: true,
               decoration: const InputDecoration(labelText: '品类（决定 AI 评分维度）', prefixIcon: Icon(Icons.category_outlined)),
-              items: [for (final c in cats) DropdownMenuItem(value: c.id, child: Text('${c.emoji}  ${c.name}（${c.dims.join('、')}）'))],
+              items: [
+                for (final c in cats)
+                  DropdownMenuItem(
+                    value: c.id,
+                    child: Text('${c.emoji}  ${c.name}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
+                  ),
+              ],
               onChanged: (v) => setState(() => _categoryId = v),
             ),
+            if (_categoryId != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 4, top: 4),
+                child: Builder(
+                  builder: (_) {
+                    final c = cats.where((x) => x.id == _categoryId).firstOrNull;
+                    return Text('AI 评分维度：${c?.dims.join('、') ?? ''}', style: const TextStyle(fontSize: 12, color: Colors.black45));
+                  },
+                ),
+              ),
             const SizedBox(height: 12),
             TextFormField(controller: _address, decoration: const InputDecoration(labelText: '地址', prefixIcon: Icon(Icons.place_outlined))),
             const SizedBox(height: 12),

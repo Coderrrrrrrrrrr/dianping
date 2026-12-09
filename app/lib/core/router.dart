@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../core/auth.dart';
 import '../features/auth/login_page.dart';
+import '../features/auth/splash_page.dart';
 import '../features/favorites/favorites_tab.dart';
 import '../features/home/home_tab.dart';
 import '../features/home/shell.dart';
@@ -20,6 +21,7 @@ import '../features/shops/shops_page.dart';
 
 final _rootKey = GlobalKey<NavigatorState>();
 final _shellKey = GlobalKey<NavigatorState>();
+final rootMessengerKey = GlobalKey<ScaffoldMessengerState>();
 
 final routerProvider = Provider<GoRouter>((ref) {
   final auth = ref.watch(authControllerProvider);
@@ -28,13 +30,16 @@ final routerProvider = Provider<GoRouter>((ref) {
     initialLocation: '/home',
     refreshListenable: _AuthRefresh(ref),
     redirect: (context, state) {
-      final loggingIn = state.matchedLocation == '/login';
-      if (!auth.initialized) return loggingIn ? '/home' : null; // stay put while restoring
-      if (!auth.isLoggedIn && !loggingIn) return '/login';
-      if (auth.isLoggedIn && loggingIn) return '/home';
+      final loc = state.matchedLocation;
+      final isPublic = loc == '/login' || loc == '/loading';
+      if (!auth.initialized) return isPublic ? null : '/loading';
+      if (loc == '/loading') return auth.isLoggedIn ? '/home' : '/login';
+      if (!auth.isLoggedIn && !isPublic) return '/login';
+      if (auth.isLoggedIn && loc == '/login') return '/home';
       return null;
     },
     routes: [
+      GoRoute(path: '/loading', builder: (_, __) => const SplashPage()),
       GoRoute(path: '/login', builder: (_, __) => const LoginPage()),
       ShellRoute(
         navigatorKey: _shellKey,
@@ -51,11 +56,12 @@ final routerProvider = Provider<GoRouter>((ref) {
           ]),
         ],
       ),
+      // static routes must precede the dynamic /shops/:id
+      GoRoute(path: '/shops/new', builder: (_, s) => ShopEditPage(shopId: null, prefill: s.uri.queryParameters)),
       GoRoute(path: '/shops/:id', builder: (_, s) => ShopDetailPage(shopId: int.parse(s.pathParameters['id']!)), routes: [
         GoRoute(path: 'edit', builder: (_, s) => ShopEditPage(shopId: int.parse(s.pathParameters['id']!))),
-        GoRoute(path: 'review', builder: (_, s) => WriteReviewPage(shopId: int.parse(s.pathParameters['id']!))),
+        GoRoute(path: 'review', builder: (_, s) => WriteReviewPage(shopId: int.parse(s.pathParameters['id']!), fromNewShop: s.uri.queryParameters['from'] == 'new')),
       ]),
-      GoRoute(path: '/shops/new', builder: (_, s) => ShopEditPage(shopId: null, prefill: s.uri.queryParameters)),
       GoRoute(path: '/reviews/:id/edit', builder: (_, s) {
         final q = s.uri.queryParameters;
         return WriteReviewPage(
@@ -74,6 +80,7 @@ final routerProvider = Provider<GoRouter>((ref) {
 /// Lets go_router react to auth state changes.
 class _AuthRefresh extends ChangeNotifier {
   _AuthRefresh(Ref ref) {
-    ref.listen(authControllerProvider.select((s) => (s.isLoggedIn, s.initialized)), (_, __) => notifyListeners());
+    final subs = ref.listen(authControllerProvider.select((s) => (s.isLoggedIn, s.initialized)), (_, __) => notifyListeners());
+    ref.onDispose(subs.close);
   }
 }

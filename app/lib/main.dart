@@ -49,6 +49,7 @@ class _XiaoZhongAppState extends ConsumerState<XiaoZhongApp> with WidgetsBinding
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       routerConfig: router,
+      scaffoldMessengerKey: rootMessengerKey,
       locale: const Locale('zh', 'CN'),
       supportedLocales: const [Locale('zh', 'CN')],
       localizationsDelegates: const [

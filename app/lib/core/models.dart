@@ -97,6 +97,7 @@ class Shop {
   final int? myReviewId;
   final List<String> allTags;
   final List<String>? sharedTags; // similar-shops response
+  final int aiPending; // detail only: reviews still waiting for the AI score
 
   const Shop({
     required this.id,
@@ -122,6 +123,7 @@ class Shop {
     this.myReviewId,
     this.allTags = const [],
     this.sharedTags,
+    this.aiPending = 0,
   });
 
   factory Shop.fromJson(Map<String, dynamic> j) {
@@ -152,6 +154,7 @@ class Shop {
       myReviewId: j['my_review_id'] as int?,
       allTags: ((j['all_tags'] as List?) ?? []).cast<String>(),
       sharedTags: (j['shared_tags'] as List?)?.cast<String>(),
+      aiPending: (j['ai_pending'] as int?) ?? 0,
     );
   }
 
@@ -179,6 +182,7 @@ class Shop {
         myReviewId: myReviewId,
         allTags: allTags,
         sharedTags: sharedTags,
+        aiPending: aiPending,
       );
 }
 

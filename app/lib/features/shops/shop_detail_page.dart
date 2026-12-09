@@ -142,7 +142,7 @@ class _ShopDetailPageState extends ConsumerState<ShopDetailPage> {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
                       Expanded(child: Text(shop.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800))),
-                      ScoreBadge(score: shop.aiScore, status: shop.reviewCount > 0 ? 'pending' : null, size: 22),
+                      ScoreBadge(score: shop.aiScore, status: shop.aiPending > 0 ? 'pending' : null, size: 22),
                     ]),
                     const SizedBox(height: 4),
                     Row(children: [
@@ -217,19 +217,35 @@ class _ShopDetailPageState extends ConsumerState<ShopDetailPage> {
                           borderRadius: BorderRadius.circular(12),
                           child: SizedBox(
                             height: 150,
-                            child: BMFMapWidget(
-                              onBMFMapCreated: (c) {
-                                c.addMarker(BFMarkerShim.marker(shop.lat, shop.lng, shop.name));
-                              },
-                              mapOptions: BMFMapOptions(
-                                center: BMFCoordinate(shop.lat, shop.lng),
-                                zoomLevel: 16,
-                                gesturesEnabled: false,
-                                showZoomControl: false,
-                                showMapScaleBar: false,
-                                compassEnabled: false,
+                            // The platform view is drawn on top; if the map SDK cannot start (no key),
+                            // the placeholder underneath stays visible instead of a blank box.
+                            child: Stack(children: [
+                              Container(
+                                color: XZColors.soft,
+                                child: Center(
+                                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                                    const Icon(Icons.map_outlined, size: 32, color: XZColors.primary),
+                                    const SizedBox(height: 4),
+                                    Text(shop.district.isEmpty ? '地图' : shop.district, style: const TextStyle(fontSize: 12, color: XZColors.primaryDark)),
+                                  ]),
+                                ),
                               ),
-                            ),
+                              Positioned.fill(
+                                child: BMFMapWidget(
+                                  onBMFMapCreated: (c) {
+                                    c.addMarker(BFMarkerShim.marker(shop.lat, shop.lng, shop.name));
+                                  },
+                                  mapOptions: BMFMapOptions(
+                                    center: BMFCoordinate(shop.lat, shop.lng),
+                                    zoomLevel: 16,
+                                    gesturesEnabled: false,
+                                    showZoomControl: false,
+                                    showMapScaleBar: false,
+                                    compassEnabled: false,
+                                  ),
+                                ),
+                              ),
+                            ]),
                           ),
                         ),
                       ),
@@ -237,7 +253,7 @@ class _ShopDetailPageState extends ConsumerState<ShopDetailPage> {
                 ),
               ),
               SliverToBoxAdapter(child: Container(height: 8, color: XZColors.bg)),
-              const SectionTitle(title: '点评', trailing: Text('AI 自动打分', style: TextStyle(fontSize: 11, color: Colors.grey))),
+              const SliverToBoxAdapter(child: SectionTitle(title: '点评', trailing: Text('AI 自动打分', style: TextStyle(fontSize: 11, color: Colors.grey)))),
               if (_reviews.isEmpty && !_loadingMore)
                 SliverToBoxAdapter(
                   child: Container(

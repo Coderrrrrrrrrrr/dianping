@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../core/config.dart';
 import '../core/models.dart';
+import '../core/router.dart';
 import '../core/utils.dart';
 import 'theme.dart';
 
@@ -370,7 +371,14 @@ class ReviewTile extends StatelessWidget {
 }
 
 void toast(BuildContext context, String message) {
-  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message), behavior: SnackBarBehavior.floating, duration: const Duration(seconds: 2)));
+  ScaffoldMessengerState? messenger;
+  try {
+    messenger = ScaffoldMessenger.maybeOf(context);
+  } catch (_) {
+    // context no longer active (e.g. right after navigation): fall back to the root messenger
+  }
+  messenger ??= rootMessengerKey.currentState;
+  messenger?.showSnackBar(SnackBar(content: Text(message), behavior: SnackBarBehavior.floating, duration: const Duration(seconds: 2)));
 }
 
 Future<bool> confirm(BuildContext context, {required String title, String? message, String ok = '确定'}) async {

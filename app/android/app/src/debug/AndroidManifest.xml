@@ -1,4 +1,7 @@
 <!-- Debug builds may talk to a local dev server over plain http (LAN). Release builds never may. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:usesCleartextTraffic="true"/>
+    <application android:usesCleartextTraffic="true">
+        <!-- Impeller's GLES shaders fail to link on emulator software GL (SwiftShader); debug builds use Skia. -->
+        <meta-data android:name="io.flutter.embedding.android.EnableImpeller" android:value="false"/>
+    </application>
 </manifest>

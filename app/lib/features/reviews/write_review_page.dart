@@ -19,7 +19,8 @@ class WriteReviewPage extends ConsumerStatefulWidget {
   final int? reviewId;
   final String initialContent;
   final double? initialPrice;
-  const WriteReviewPage({super.key, required this.shopId, this.reviewId, this.initialContent = '', this.initialPrice});
+  final bool fromNewShop; // opened right after creating the shop from the picker
+  const WriteReviewPage({super.key, required this.shopId, this.reviewId, this.initialContent = '', this.initialPrice, this.fromNewShop = false});
 
   @override
   ConsumerState<WriteReviewPage> createState() => _WriteReviewPageState();
@@ -84,7 +85,14 @@ class _WriteReviewPageState extends ConsumerState<WriteReviewPage> {
       ref.invalidate(myReviewsProvider(1));
       if (!mounted) return;
       toast(context, '发布成功！AI 正在打分，几秒后刷新可见');
-      context.pop(true);
+      if (widget.fromNewShop) {
+        // stack is [..., picker, this page]: drop the picker too and land on the new shop
+        final router = GoRouter.of(context);
+        router.pop();
+        router.pushReplacement('/shops/${widget.shopId}');
+      } else {
+        context.pop(true);
+      }
     } catch (e) {
       if (mounted) toast(context, errorMessage(e));
     } finally {

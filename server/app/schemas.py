@@ -81,7 +81,7 @@ def shop_summary(s: Shop, distance_m: float | None = None) -> dict:
     }
 
 
-def shop_detail(s: Shop, favorite: Favorite | None, my_review_id: int | None, viewer_is_admin: bool) -> dict:
+def shop_detail(s: Shop, favorite: Favorite | None, my_review_id: int | None, viewer_is_admin: bool, ai_pending: int = 0) -> dict:
     d = shop_summary(s)
     d.update(
         {
@@ -95,6 +95,7 @@ def shop_detail(s: Shop, favorite: Favorite | None, my_review_id: int | None, vi
             "status": s.status if viewer_is_admin else "active",
             "baidu_uid": s.baidu_uid,
             "all_tags": list(s.profile_tags or []),
+            "ai_pending": ai_pending,
         }
     )
     return d

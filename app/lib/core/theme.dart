@@ -70,7 +70,9 @@ ThemeData buildTheme() {
     chipTheme: ChipThemeData(
       backgroundColor: Colors.white,
       selectedColor: XZColors.soft,
-      labelStyle: const TextStyle(fontSize: 13),
+      disabledColor: Colors.grey.shade200,
+      labelStyle: const TextStyle(fontSize: 13, color: XZColors.ink),
+      secondaryLabelStyle: const TextStyle(fontSize: 13, color: XZColors.primaryDark),
       side: BorderSide(color: Colors.grey.shade300),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
     ),

@@ -43,18 +43,23 @@ Dio createApiClient(Ref ref) {
     ),
   );
   final refreshDio = Dio(BaseOptions(baseUrl: AppConfig.apiBase));
+  bool refreshing = false;
 
   Future<bool> refresh() async {
     final auth = ref.read(authControllerProvider.notifier);
-    final refresh = auth.refreshToken;
-    if (refresh == null || refresh.isEmpty) return false;
+    final refreshToken = auth.refreshToken;
+    if (refreshToken == null || refreshToken.isEmpty) return false;
+    if (refreshing) return false;
+    refreshing = true;
     try {
-      final r = await refreshDio.post('/api/auth/refresh', data: {'refresh': refresh});
+      final r = await refreshDio.post('/api/auth/refresh', data: {'refresh': refreshToken});
       final j = r.data as Map<String, dynamic>;
       await auth.setTokens(j['access_token'] as String, j['refresh_token'] as String, user: j['user']);
       return true;
     } catch (_) {
       return false;
+    } finally {
+      refreshing = false;
     }
   }
 
@@ -70,8 +75,15 @@ Dio createApiClient(Ref ref) {
       onError: (e, handler) async {
         final response = e.response;
         final path = e.requestOptions.path;
+        final sentAuth = e.requestOptions.headers['Authorization']?.toString();
         final isAuthCall = path.contains('/api/auth/login') || path.contains('/api/auth/refresh') || path.contains('/api/auth/register');
         if (response?.statusCode == 401 && !isAuthCall) {
+          final current = 'Bearer ${ref.read(authControllerProvider).accessToken ?? ''}';
+          // Only react if this request carried the token we still hold; stale/anonymous
+          // requests (e.g. fired before login) must not log the user out.
+          if (sentAuth == null || sentAuth != current) {
+            return handler.next(e);
+          }
           final opts = e.requestOptions;
           final retried = opts.extra['__retried'] == true;
           if (!retried && await refresh()) {

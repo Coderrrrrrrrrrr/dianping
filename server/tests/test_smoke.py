@@ -118,9 +118,11 @@ def test_full_flow(client):
     r = client.get("/api/me/favorites?kind=want", headers=h2)
     assert r.json()["total"] == 1
 
-    # shop detail / list / hot / map / similar
+    # shop detail / list / hot / map / similar / reviews list
     r = client.get(f"/api/shops/{shop['id']}", headers=h2)
-    assert r.json()["favorited"] == "want" and r.json()["photos"]
+    assert r.json()["favorited"] == "want" and r.json()["photos"] and r.json()["ai_pending"] in (0, 1)
+    r = client.get(f"/api/shops/{shop['id']}/reviews", headers=h2)
+    assert r.json()["total"] == 1 and r.json()["items"][0]["liked"] is True and r.json()["items"][0]["author"]["nickname"] == "xiaoming"
     r = client.get("/api/shops?q=牛肉", headers=h)
     assert r.json()["total"] == 1
     assert client.get("/api/shops/hot").json()[0]["id"] == shop["id"]
@@ -184,3 +186,10 @@ def test_admin_web(client):
     client.post("/admin/users/3/ban", data={"csrf": csrf}, follow_redirects=False)
     r = client.post("/api/auth/login", json={"username": "xiaohong", "password": "secret123"})
     assert r.status_code == 200
+    # deleting a user who has tokens, reviews, likes, comments and created shops must cascade cleanly
+    r = client.post("/admin/users/3/delete", data={"csrf": csrf}, follow_redirects=True)
+    assert r.status_code == 200 and "已删除用户 xiaohong" in r.text, r.text[:300]
+    assert client.post("/api/auth/login", json={"username": "xiaohong", "password": "secret123"}).status_code == 401
+    assert client.get("/api/shops/1").status_code == 200  # shop xiaohong created (id 1 in test_full_flow) survives
+    r = client.post("/admin/users/1/delete", data={"csrf": csrf}, follow_redirects=True)
+    assert "不能删除最后一个管理员" in r.text
