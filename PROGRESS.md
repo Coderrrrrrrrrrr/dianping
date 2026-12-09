@@ -33,7 +33,7 @@
 
 ## 待办
 
-1. **等用户**：① 重新复制智谱 API Key（用户给的 `（旧Key已作废）` 只有 45 位，智谱/bigmodel.cn 与 z.ai 都返回 401「身份验证失败」，正常 Key 是 32 位 + "." + 16 位 = 49 位）；② 按下面说明在百度控制台创建 Android 端 AK。
+1. **等用户**：① 重新复制智谱 API Key（用户给的那个以 `（已作废）` 开头、共 45 位，智谱与 z.ai 都返回 401「身份验证失败」，正常 Key 是 32 位 + "." + 16 位 = 49 位，很可能是复制不全；完整 Key 只存在 `deploy/.secret/server.env`，不要写进任何文档）；② 按下面说明在百度控制台创建 Android 端 AK。
 2. 拿到 Key：`deploy/scripts/set-env.ps1 -Name XZ_AI_API_KEY -Value "新Key"` → 后台「AI 评分」页「重试全部失败任务」或等下次发版后 `python deploy/scripts/smoke-live.py` 验证出分。
 3. 拿到 Android AK：写入 `app/android/baidu.properties`（`release.ak=` / `debug.ak=`，可填同一个）→ `pubspec.yaml` 版本改 `1.0.2+3` → `deploy/scripts/build-apk.ps1` → `publish-apk.ps1 -Apk release\xiaozhong-1.0.2-3-arm64.apk -VersionName 1.0.2 -VersionCode 3` → 模拟器验证地图有图 → S8 真机验证（数据线不稳可插几秒后 `adb tcpip 5555` 改 Wi-Fi）。
 4. 验证通过后 `update_goal action=complete`。
