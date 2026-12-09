@@ -11,7 +11,7 @@
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| 服务端 + 管理后台 | ✅ | `https://xz.justbuy.cloud`，pytest 3 passed |
+| 服务端 + 管理后台 | ✅ | `https://xz.justbuy.cloud`，pytest 4 passed（含 **AI 管线端到端测试**：用假智谱响应验证打分→提取人均→店铺汇总→相似推荐→热门榜，Key 一到即可直接用） |
 | 腾讯云 Docker + HTTPS + 备份/续期 | ✅ | `/api/health` ok |
 | 百度服务端 AK | ✅ 已填 | 地点检索可用（`searchPoi(q, city)`） |
 | 模拟器 | ✅ 可用 | AVD `xz35`（Android 35 google_apis x86_64，6G 数据分区），模拟器程序 37.4.3；**Android 36.1 playstore 镜像会触发 SurfaceFlinger `hasReadColorBufferDma` 断言无限重启，别用** |
