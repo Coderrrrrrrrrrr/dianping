@@ -15,7 +15,7 @@
 
     <application
         android:label="小众点评"
-        android:name="${applicationName}"
+        android:name=".XzApplication"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:supportsRtl="true">

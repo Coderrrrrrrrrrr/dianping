@@ -396,6 +396,7 @@ class AppVersion {
   final String notes;
   final String url;
   final int size;
+  final String sha256;
   final bool isForce;
 
   const AppVersion({
@@ -404,6 +405,7 @@ class AppVersion {
     required this.notes,
     required this.url,
     required this.size,
+    this.sha256 = '',
     required this.isForce,
   });
 
@@ -413,6 +415,7 @@ class AppVersion {
         notes: (j['notes'] ?? '').toString(),
         url: (j['url'] ?? '').toString(),
         size: (j['size'] as int?) ?? 0,
+        sha256: (j['sha256'] ?? '').toString(),
         isForce: (j['is_force'] as bool?) ?? false,
       );
 }

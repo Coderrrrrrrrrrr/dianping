@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -89,14 +90,27 @@ class UpdateController extends Notifier<UpdateState> {
     try {
       final dir = await getTemporaryDirectory();
       final file = File('${dir.path}${Platform.pathSeparator}xz-update-${v.versionCode}.apk');
-      state = UpdateState(isLoading: true, progress: 0, available: v, message: '正在下载 ${v.versionName}…');
-      await ref.read(apiClientProvider).download(
-            v.url,
-            file.path,
-            onReceiveProgress: (received, total) {
-              if (total > 0) state = UpdateState(isLoading: true, progress: received / total, available: v, message: '正在下载 ${(received / 1024 / 1024).toStringAsFixed(1)} / ${(total / 1024 / 1024).toStringAsFixed(1)} MB');
-            },
-          );
+      // reuse a previously downloaded package when it matches the published size and checksum
+      bool haveIt = false;
+      if (await file.exists() && await file.length() == v.size && v.sha256.isNotEmpty) {
+        state = UpdateState(isLoading: true, progress: 1, available: v, message: '校验已下载的安装包…');
+        haveIt = await _sha256Matches(file, v.sha256);
+      }
+      if (!haveIt) {
+        state = UpdateState(isLoading: true, progress: 0, available: v, message: '正在下载 ${v.versionName}…');
+        final tmp = File('${file.path}.part');
+        await ref.read(apiClientProvider).download(
+              v.url,
+              tmp.path,
+              onReceiveProgress: (received, total) {
+                if (total > 0) {
+                  state = UpdateState(isLoading: true, progress: received / total, available: v, message: '正在下载 ${(received / 1024 / 1024).toStringAsFixed(1)} / ${(total / 1024 / 1024).toStringAsFixed(1)} MB');
+                }
+              },
+            );
+        if (await file.exists()) await file.delete();
+        await tmp.rename(file.path);
+      }
       state = UpdateState(isLoading: false, available: v, message: '下载完成，正在安装…');
       final result = await ApkInstaller.install(file.path);
       if (result == 'permission_needed' && context.mounted) {
@@ -107,6 +121,15 @@ class UpdateController extends Notifier<UpdateState> {
     } catch (e) {
       state = UpdateState(isLoading: false, available: v, message: errorMessage(e));
       if (context.mounted) toast(context, errorMessage(e));
+    }
+  }
+  /// Streams the file through SHA-256 so a 136 MB package never has to be held in memory.
+  Future<bool> _sha256Matches(File file, String expected) async {
+    try {
+      final digest = await sha256.bind(file.openRead()).first;
+      return digest.toString().toLowerCase() == expected.toLowerCase();
+    } catch (_) {
+      return false;
     }
   }
 }
