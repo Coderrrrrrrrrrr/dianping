@@ -1,61 +1,60 @@
 # 小众点评 · 进度记录（续接用）
 
-> 最后更新：2026-12-09 01:25（Asia/Shanghai）
+> 最后更新：2026-12-10 00:10（Asia/Shanghai）
 > 续接时先读本文件，再读 `docs/OPERATIONS.md`（部署/打包）和 `docs/DESIGN.md`（设计）。
 
 ## 一句话现状
 
-**服务端已上线（HTTPS）、管理后台可用、APK 1.0.0(1) 已构建并发布**；客户端代码完成但**尚未在真机/模拟器上跑过一次**；等用户提供 3 个 Key 后重新打包发版。
+**客户端已在模拟器上跑通全部主流程并修完发现的 bug，release 1.0.1(2) 已发布**；还差两样用户输入：有效的智谱 API Key（当前那个 Key 被智谱拒绝）、百度地图 Android 端 AK（用户不会填，已给逐项说明）。拿到后重新打包发 1.0.2 并在 S8 真机上验证。
 
 ## 已完成
 
-| 项 | 状态 | 证据 / 位置 |
+| 项 | 状态 | 证据 |
 |---|---|---|
-| 需求确认（两轮反问） | ✅ | `docs/DESIGN.md` |
-| 服务端 FastAPI（API、AI 队列、管理后台） | ✅ 测试通过 | `server/`，`pytest` 3 passed |
-| 部署到腾讯云 106.54.232.48（Docker + 宝塔 nginx） | ✅ | `https://xz.justbuy.cloud/api/health` → `{"ok":true}` |
-| HTTPS 证书 + 自动续期 + 每日备份 | ✅ | 证书到期 2027-03-08；cron `certbot renew`；`xz-backup.timer` |
-| 管理后台 | ✅ | `https://xz.justbuy.cloud/admin`，账号 `admin`，密码在 `deploy/.secret/admin-password.txt` |
-| Flutter 客户端全部页面 | ✅ 代码完成，analyzer 无 error | `app/lib/` |
-| 构建链路（AGP 9 / Gradle 9.3.1 / JDK 25 / 插件补丁） | ✅ | `deploy/scripts/build-apk.ps1` |
-| 签名 release APK 1.0.0(1) | ✅ 已发布 | `release/xiaozhong-1.0.0-1-arm64.apk`，下载 `https://xz.justbuy.cloud/apks/1-33804ecffba1e14ac3de97047f1716ae.apk` |
-| App 内更新接口 | ✅ | `/api/app/latest?version_code=0` 返回 1.0.0 |
+| 服务端 + 管理后台 | ✅ | `https://xz.justbuy.cloud`，pytest 3 passed |
+| 腾讯云 Docker + HTTPS + 备份/续期 | ✅ | `/api/health` ok |
+| 百度服务端 AK | ✅ 已填 | 地点检索可用（`searchPoi(q, city)`） |
+| 模拟器 | ✅ 可用 | AVD `xz35`（Android 35 google_apis x86_64，6G 数据分区），模拟器程序 37.4.3；**Android 36.1 playstore 镜像会触发 SurfaceFlinger `hasReadColorBufferDma` 断言无限重启，别用** |
+| 客户端验证 | ✅ 主流程通过 | 登录/注册/首页/店铺详情/写点评（百度地点新建店铺→发布→落到店铺页）/想去/消息/我的/检查更新（截图在 `deploy/.tmp/shots/`） |
+| APK | ✅ 1.0.1(2) 已发布 | `https://xz.justbuy.cloud/apks/2-8856fe7e82e0d72ff0729938ad85b72f.apk`，本地 `release/xiaozhong-1.0.1-2-arm64.apk` |
 | 文档 | ✅ | DESIGN / OPERATIONS / USER_GUIDE / README |
-| git | ✅ | 3 次提交，工作区干净 |
 
-## 待办（按顺序）
+## 本轮修掉的 bug（模拟器发现）
 
-1. **等用户给 3 个 Key**（已发消息说明）：
-   - 智谱 API Key → `deploy/scripts/set-env.ps1 -Name XZ_AI_API_KEY -Value "..."` → 重启容器（脚本自动）
-   - 百度地图服务端 AK → `set-env.ps1 -Name XZ_BAIDU_SERVER_AK -Value "..."`
-   - 百度地图 Android 端 AK → 写入 `app/android/baidu.properties`（`release.ak=` / `debug.ak=`，模板 `baidu.properties.example`）→ 重新打包发版
-2. **客户端运行验证**（一次都没跑过！）：
-   - 首选三星 S8（数据线不稳定，建议插几秒后 `adb tcpip 5555` 改 Wi-Fi 调试）；包名 `com.xiaozhong.dianping`，Activity `com.xiaozhong.xiaozhong_dianping.MainActivity`。
-   - 备选模拟器：AVD `xz36`（Android 36.1 x86_64，`E:\AndroidProjects` 的 emulator/系统镜像通过 junction 挂到 `D:\AndroidSDK\emulator`、`D:\AndroidSDK\system-images\android-36.1`）。
-     **坑**：`-no-window` 无头模式下 SurfaceFlinger 的 RegionSampling 线程每 8 秒 SIGABRT → system_server 反复重启，`am start` 报 "Activity class does not exist"/"Broken pipe"；`-gpu host` 在 AMD RX 5700 XT 上同样崩。最后一次尝试是**带窗口 + `-gpu swiftshader_indirect -memory 2048 -cores 4`**，结果未确认（本次收工时仍在等）。启动命令：
-     `D:\AndroidSDK\emulator\emulator.exe -avd xz36 -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -memory 2048 -cores 4`
-     稳定判断：`adb -e shell pidof system_server` 20 秒内不变、logcat 无 `Fatal signal`。
-   - 验证清单：登录页渲染 → 注册（真实姓名必填）→ 首页热门/最新 → 写点评（搜店/手动录入）→ 店铺页 → 想去/去过 → 消息 → 我的 → 检查更新。截图用 `deploy/scripts/emu.ps1 -Shot 名字 [-Tap x y] [-Type 文本] [-Key BACK] [-Launch] [-Log]`。
-   - 已知预期：没填 Key 时地图是空格子、AI 分数显示"暂无评分"、百度地点搜不到（可手动录入）。
-3. 填完 Key 后：`deploy/scripts/build-apk.ps1` → `deploy/scripts/publish-apk.ps1 -Apk release\... -VersionName 1.0.1 -VersionCode 2 -Notes "..."`（先把 `app/pubspec.yaml` 的 version 改为 `1.0.1+2`）。
-4. 真机验证通过后，把 goal 标记完成（`update_goal action=complete`）；goal 文本里写的还是阿里云 47.109.27.231，实际已按用户要求改为腾讯云（目标编辑需用户在场时进行）。
+- 冷启动时主界面先于登录态恢复构建 → 匿名请求 401 → 拦截器误登出：加 `/loading` 启动页；拦截器只对"带当前 token 的请求"做登出；鉴权类 provider 未登录返回空。
+- 首页红屏：`SectionTitle` 被直接放进 `CustomScrollView.slivers`（非 sliver）。
+- 店铺页点评列表为空：服务端漏了 `GET /api/shops/{id}/reviews`，已补；店铺详情加 `ai_pending`。
+- `/shops/new` 被 `/shops/:id` 抢匹配 → 调整路由顺序。
+- 百度地点全国搜连锁只返回城市聚合 → 选店页加"城市"输入（记住上次），服务端过滤聚合条目。
+- 新建店铺→写点评→发布后回到搜索页 → 改为落到新店铺页。
+- 登录 logo 缺字、分类胶囊文字不可见、品类下拉溢出、地图未配置时白块 → 均修。
+- 调试包关闭 Impeller（模拟器软件 GL 着色器链接失败），仅影响 debug 构建。
+- 后台删除用户外键错误（令牌/评论/店铺引用）→ 级联处理。
 
-## 本机构建/运行的特殊处理（已落地，换机器要重做）
+## 待办
 
-- `deploy/scripts/patch-plugins.ps1`：百度地图插件 & flutter_image_compress_common 的 compileSdk 35/34 → 36。
-- `deploy/scripts/fetch-platform.py` / `fetch-cmake.py`：通过 `redirector.gvt1.com`（走 Clash 7890）补装 platform 34/35、CMake 3.22.1（dl.google.com 直连和腾讯镜像都拿不到）。
-- `app/android/gradle.properties`：`android.enableJetifier=true`、`kotlin.incremental=false`、`android.builder.sdkDownload=false`、`force-version-code-ignoring-abi=true`。
-- `~/.gradle/init.d/xz-mirrors.gradle.kts`：阿里云 Maven 镜像优先（settings 级）。
-- `deploy/scripts/flutter.ps1`：国内镜像；`-Proxy` 时给 JVM 加 Clash 代理。调用务必用脚本（直接 `flutter` 会因沙箱/镜像问题卡住）。
-- 奇怪现象：`server\.venv` 里的 python 写不了 `D:\AndroidSDK`（PermissionError），但 `C:\ProgramData\Accio\...\python.exe` + `PYTHONPATH=server\.venv\Lib\site-packages` 可以——脚本已按此写。
-- PowerShell 内联命令偶尔出现引号被解析器吃掉的问题：复杂操作一律写成 `.ps1` 文件再 `powershell -ExecutionPolicy Bypass -File` 执行。
+1. **等用户**：① 重新复制智谱 API Key（用户给的 `（旧Key已作废）` 只有 45 位，智谱/bigmodel.cn 与 z.ai 都返回 401「身份验证失败」，正常 Key 是 32 位 + "." + 16 位 = 49 位）；② 按下面说明在百度控制台创建 Android 端 AK。
+2. 拿到 Key：`deploy/scripts/set-env.ps1 -Name XZ_AI_API_KEY -Value "新Key"` → 后台「AI 评分」页「重试全部失败任务」或等下次发版后 `python deploy/scripts/smoke-live.py` 验证出分。
+3. 拿到 Android AK：写入 `app/android/baidu.properties`（`release.ak=` / `debug.ak=`，可填同一个）→ `pubspec.yaml` 版本改 `1.0.2+3` → `deploy/scripts/build-apk.ps1` → `publish-apk.ps1 -Apk release\xiaozhong-1.0.2-3-arm64.apk -VersionName 1.0.2 -VersionCode 3` → 模拟器验证地图有图 → S8 真机验证（数据线不稳可插几秒后 `adb tcpip 5555` 改 Wi-Fi）。
+4. 验证通过后 `update_goal action=complete`。
 
-## 服务器信息（也在 deploy/.secret/，已 git 忽略）
+## 给用户的百度 Android 端 AK 填写说明（控制台「创建应用」弹窗）
 
-- 腾讯云 `106.54.232.48` root / 密码在 `deploy/.secret/ssh.txt` 第 1 行（第 2 行是阿里云 47.109.27.231，闲置）。
-- 应用目录 `/opt/xiaozhong/`（`.env`、`data/`、`container.sh`、`runtime=docker`、`port=8010`），nginx 配置 `/www/server/panel/vhost/nginx/xiaozhong.conf`。
-- 阿里云那份：备案在腾讯云导致整个 justbuy.cloud 被阿里云拦截（含 battle.justbuy.cloud），已改用腾讯云。
+应用类型选 **Android 手机端**（弹窗里有发布版/开发版 SHA1 两个框就说明选对了），然后：
+- 应用名称：`小众点评`
+- 发布版SHA1：`C4:81:34:AE:45:A4:23:CA:EE:EF:D5:50:93:80:9F:DF:38:BD:DC:46`
+- 开发版SHA1：`50:80:A4:7B:EA:77:74:87:5F:EE:CE:BE:AF:A4:B3:25:E6:DA:CD:CD`
+- PackageName：`com.xiaozhong.dianping`
+- 服务勾选「地图」相关项 → 提交 → 列表里复制 AK 发给我。
 
-## 明天的第一句话建议
+## 模拟器操作速查
 
-「继续小众点评：先读 PROGRESS.md，然后启动带窗口的模拟器确认 system_server 稳定，装 x86_64 APK 跑一遍验证清单并截图。」
+- 启动（带窗口）：`D:\AndroidSDK\emulator\emulator.exe -avd xz35 -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -memory 2048 -cores 4`
+- 装调试包：`deploy/scripts/emu.ps1 -Install app\build\app\outputs\flutter-apk\app-debug.apk -Serial emulator-5554`
+- 驱动/截图：`deploy/scripts/emu-seq.ps1 -Steps "launch;tap:890,160;type:Starbucks;key:66;wait:6;shot:name"`（登录页键盘弹出后密码框在 y≈1118、登录按钮 y≈1300；`back` 会关掉整个页面而不只是键盘）
+- adb 不能输中文：测试文本用 ASCII；中文内容走 API（`smoke-live.py`）。
+
+## 其它
+
+- 线上现有数据：用户 `admin`、`emutest`、`emufriend`；店铺 3/4（星巴克太古里店、新东安店，各有 1 条 emutest 的点评，AI 状态为失败/等待 Key）。测试用的 [测试] 店铺与 smoke 用户已删除。
+- 模拟器仍在后台运行（任务 `pwsh-f822409f46d4496c`），不用时 `Get-Process qemu* | Stop-Process`。

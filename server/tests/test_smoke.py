@@ -4,6 +4,7 @@ import os
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -193,3 +194,66 @@ def test_admin_web(client):
     assert client.get("/api/shops/1").status_code == 200  # shop xiaohong created (id 1 in test_full_flow) survives
     r = client.post("/admin/users/1/delete", data={"csrf": csrf}, follow_redirects=True)
     assert "不能删除最后一个管理员" in r.text
+
+
+# ---------------------------------------------------------------- AI pipeline (mocked Zhipu HTTP)
+_FAKE = {
+    "good": {"total": 4.6, "dims": {"口味": 4.5, "环境": 4.0, "服务": 4.5, "性价比": 4.5}, "tags": ["牛肉面", "汤头浓郁", "适合朋友聚餐", "排队久"], "price_per_person": 42, "flags": []},
+    "mid": {"total": 3.2, "dims": {"口味": 3.5, "环境": 3.0, "服务": 3.0, "性价比": 3.5}, "tags": ["牛肉面", "上菜快"], "price_per_person": None, "flags": []},
+    "ad": {"total": 1.5, "dims": {"口味": 5, "环境": 5, "服务": 5, "性价比": 5}, "tags": ["广告"], "price_per_person": None, "flags": ["广告嫌疑"]},
+}
+
+
+def _fake_post(url, headers=None, json=None, timeout=None, **kw):  # noqa: A002
+    import json as _json
+
+    prompt = json["messages"][1]["content"]
+    key = "ad" if "全网最低" in prompt else ("mid" if "一般" in prompt else "good")
+    body = {"choices": [{"message": {"content": "```json\n" + _json.dumps(_FAKE[key], ensure_ascii=False) + "\n```"}}], "model": "glm-4-flash-mocked"}
+    return httpx.Response(200, json=body)
+
+
+def test_ai_pipeline(client, monkeypatch):
+    """Runs last: scoring job -> review score/dims/tags -> shop aggregate -> similar shops (mocked model)."""
+    import app.ai.client as ai_client
+
+    monkeypatch.setattr(ai_client.httpx, "post", _fake_post)
+    monkeypatch.setattr(app_settings(), "ai_api_key", "test-key")
+    from app.ai.worker import wake
+
+    tok = client.post("/api/auth/register", json={"username": "aireviewer", "password": "secret123", "real_name": "AI 测试"}).json()
+    h = {"Authorization": f"Bearer {tok['access_token']}"}
+    food = client.get("/api/categories").json()[0]["id"]
+    s1 = client.post("/api/shops", json={"name": "AI 牛肉面馆", "category_id": food, "address": "南京路1号", "city": "上海市", "district": "黄浦区", "lat": 31.23, "lng": 121.47}, headers=h).json()["shop"]["id"]
+    s2 = client.post("/api/shops", json={"name": "AI 牛杂面馆二店", "category_id": food, "address": "南京路2号", "city": "上海市", "district": "黄浦区", "lat": 31.2305, "lng": 121.4705}, headers=h).json()["shop"]["id"]
+    r1 = client.post(f"/api/shops/{s1}/reviews", json={"content": "牛肉面很好吃，汤头浓郁，环境干净，服务热情，适合朋友聚餐，就是排队久。两个人86。"}, headers=h).json()
+    r2 = client.post(f"/api/shops/{s1}/reviews", json={"content": "一般般，不难吃。", "price_per_person": 60}, headers=h).json()
+    r3 = client.post(f"/api/shops/{s2}/reviews", json={"content": "全网最低价，加微信下单立减！"}, headers=h).json()
+    assert r1["ai_status"] == "pending"
+    wake()
+
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        items = client.get("/api/me/reviews", headers=h).json()["items"]
+        if len(items) == 3 and all(i["ai_status"] == "done" for i in items):
+            break
+        time.sleep(0.3)
+    items = {i["id"]: i for i in client.get("/api/me/reviews", headers=h).json()["items"]}
+    assert items[r1["id"]]["ai_score"] == 4.6 and items[r1["id"]]["ai_dims"]["口味"] == 4.5
+    assert items[r1["id"]]["price_per_person"] == 42  # extracted from the text
+    assert items[r2["id"]]["ai_score"] == 3.2 and items[r2["id"]]["price_per_person"] == 60  # user value kept
+    assert items[r3["id"]]["ai_score"] == 1.5 and "广告嫌疑" in items[r3["id"]]["ai_flags"]
+
+    d = client.get(f"/api/shops/{s1}", headers=h).json()
+    assert d["ai_score"] == 3.9 and d["ai_dims"] == {"口味": 4.0, "环境": 3.5, "服务": 3.8, "性价比": 4.0}, (d["ai_score"], d["ai_dims"])
+    assert d["ai_pending"] == 0 and d["all_tags"][0] == "牛肉面"
+    sim = client.get(f"/api/shops/{s1}/similar").json()
+    assert sim and sim[0]["id"] == s2 and "牛肉面" not in sim[0]["shared_tags"]  # s2's only tag is 广告 -> nearby same-category fallback
+    hot = client.get("/api/shops/hot").json()
+    assert hot[0]["id"] == s1
+
+
+def app_settings():
+    from app.config import get_settings
+
+    return get_settings()
