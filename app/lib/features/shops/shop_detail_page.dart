@@ -17,6 +17,7 @@ import '../../core/utils.dart';
 import '../../core/widgets.dart';
 import '../home/home_tab.dart';
 import '../map/marker_shim.dart';
+import '../map/sized_baidu_map.dart';
 
 class ShopDetailPage extends ConsumerStatefulWidget {
   final int shopId;
@@ -231,8 +232,8 @@ class _ShopDetailPageState extends ConsumerState<ShopDetailPage> {
                                 ),
                               ),
                               Positioned.fill(
-                                child: BMFMapWidget(
-                                  onBMFMapCreated: (c) {
+                                child: SizedBaiduMap(
+                                  onCreated: (c) {
                                     c.addMarker(BFMarkerShim.marker(shop.lat, shop.lng, shop.name));
                                   },
                                   mapOptions: BMFMapOptions(

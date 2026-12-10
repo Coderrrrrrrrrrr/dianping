@@ -1,57 +1,42 @@
-# 小众点评 · 进度记录（续接用）
+# 小众点评 · 进度记录
 
-> 最后更新：2026-12-10 00:50（Asia/Shanghai）—— 按「深夜暂停」习惯收工
-> 续接时先读本文件，再读 `docs/OPERATIONS.md`（部署/打包）和 `docs/DESIGN.md`（设计）。
+> 最后更新：2026-12-10 21:00（Asia/Shanghai）
+> 续接时先读本文件，再读 `docs/OPERATIONS.md`（部署/打包/真机调试）和 `docs/DESIGN.md`（设计）。
 
 ## 一句话现状
 
-**三个 Key 全部就位并验证：AI 已接通（glm-4-flash 打出 4.5 分）、百度地点检索可用、百度地图 Android AK 已打进包。** 当前线上最新版 **1.0.3(4) 通用包**。客户端主流程在模拟器上全部验证通过（含 App 内更新全流程）。**唯一未闭环：百度地图在模拟器上仍崩溃（`No configs match configSpec`，模拟器软件 GL 缺少百度要求的 EGL 配置，真机大概率没有）+ 百度鉴权返回 601，需在三星 S8 真机上确认地图。**
+**项目完成并经真机验证**：服务端（腾讯云 Docker + HTTPS）、管理后台、AI 打分（智谱 glm-4-flash）、百度地点检索、百度地图（真机出图）、App 内更新全部跑通；最新版 **1.0.4(5)** 通用包已发布；三星 Galaxy S8（Android 8.0）上验证了登录、首页、店铺详情（AI 分数/维度/标签/人均/小地图）、全屏地图、想去、消息、我的。
 
-## 明天的第一步
+## 真机（S8）验证记录（2026-12-10 晚）
 
-把 S8 连上电脑（数据线不稳就插几秒后 `adb tcpip 5555` 改 Wi-Fi），装 `release\xiaozhong-1.0.3-4-arm64.apk`，登录 emutest/emutest123，打开「地图」页和任一店铺详情页：
-- 地图正常出图 → 目标基本完成，顺手测点赞/评论/消息，然后 `update_goal action=complete`。
-- 仍崩溃 → `adb logcat -d -b crash` 看栈；若仍是 EGL 配置问题，可改用百度插件提供的 `BMFMapWidget` 的 surface 模式或在 AndroidManifest 给 Activity 关 `hardwareAccelerated` 试试；若 601 鉴权失败 → 到百度控制台核对 AK 的包名 `com.xiaozhong.dianping` 与发布版 SHA1 `C4:81:34:AE:45:A4:23:CA:EE:EF:D5:50:93:80:9F:DF:38:BD:DC:46`（用 `keytool -list -v -keystore app\android\keystore\xiaozhong-release.jks` 对照），以及 AK 对应应用的"服务"是否勾了地图。
+- 登录 → 首页：AI 4.5 分、标签「星巴克」「适合工作」✓
+- 地图页：百度地图全屏出图、店铺星标、比例尺 ✓（拖动正常）
+- 店铺详情：AI 总分/四维度条/标签/人均 ¥45（AI 提取）/导航/小地图（三里屯太古里）✓
+- 从地图页点搜索 → 列表页正常（原生地图不再盖住上层页面）✓
+- **已知小问题**：adb 模拟点击地图标记不弹出店铺卡片（地图拖动与空白点击都正常，怀疑百度 SDK 对合成点击的识别问题）——**请用手指点一下标记验证**；若手指也不弹，下一步改为在地图页底部直接放店铺列表条。
+- 未在真机上点过的：赞/评论按钮、拍照上传、写点评（模拟器上全流程通过，API 真实 AI 打分通过）。
 
-## 本轮（12-09 晚 ~ 12-10 凌晨）完成
+## 本轮修复
 
-- 智谱 Key（用户重新提供，49 位）写入服务器，`glm-4-flash` 鉴权 200；后台「重试失败任务」后点评 #4 打出 4.5 分。
-- Android AK `JBzK…`（完整值只在 `app/android/baidu.properties`）写入并打进 release。
-- **App 内更新全流程实测通过**（模拟器 1.0.1 → 1.0.2）：检查更新弹窗 → 下载进度 → 系统「允许安装未知应用」页 → 系统安装器「更新此应用」→ 升级成功 versionName 1.0.2。
-- 发现并修复 release 包的致命问题：
-  - Flutter 默认给 release 开 R8 混淆/裁剪，百度 SDK 通过 JNI 反射的类被删 → 进店铺页必崩。新增 `app/android/app/proguard-rules.pro`（keep `com.baidu.**`、`vi.com.**` 等）。
-  - 百度 SDK 从未初始化（Manifest 用的是 Flutter 默认 Application）→ 新增 `XzApplication.kt`（反射调用 `SDKInitializer.setAgreePrivacy(true)` + `initialize`），Manifest `android:name=".XzApplication"`。日志确认 `Baidu Map SDK initialised`。
-  - 更新时重复下载 136 MB → `update_service.dart` 复用已下载包（大小 + SHA256 校验，新增 `crypto` 依赖，`AppVersion.sha256`）。
-- 1.0.2(3) 与 1.0.3(4) 通用包均已发布（通用包含 x86_64，便于任何手机安装）；1.0.0~1.0.2 的 release 包进店铺页会崩，**让朋友只装 1.0.3**。
-- AI 管线端到端测试（假智谱响应）加入 `server/tests`，4 passed。
-- 清理 git 历史中误写入的旧 Key（filter-branch），仓库现无密钥。
-- 用户习惯「深夜任务暂停与安全关机」已登记：DSH 定时任务 `schedule-abec4493-…`（每天 00:30 本会话）+ EverOS 记忆。
+- 地图只显示顶部一条：`MapTab` 的 `Stack` 改为 `StackFit.expand`（原先收缩成搜索胶囊那一行 89dp）；搜索胶囊改用 `Positioned` 固定在顶部（否则被居中到屏幕中间挡住标记）。
+- 从地图页跳转后原生地图浮在新页面之上：go_router 壳内压栈会保留底层页，改为 `ModalRoute.isCurrent` 为 false 时不渲染地图。
+- `SizedBaiduMap`：首帧后再创建原生视图并显式给尺寸（保留 TextureMapView 默认模式；SurfaceMapView 模式在 S8 上触摸完全无效，不要开）。
+- 1.0.3 → 1.0.4 发版。
 
-## 模拟器状态
+## 真机 Wi-Fi 调试速查（S8: 192.168.2.106:5555）
 
-- 模拟器 AVD `xz35` 已关闭（任务已 kill）。启动命令与驱动方式见下文「模拟器操作速查」。
-- 模拟器里当前装的是 1.0.3 x86_64 release（签名同真机 release），账号 emutest/emutest123。
-
-## 已完成总表
-
-| 项 | 状态 | 证据 |
-|---|---|---|
-| 服务端 + 管理后台 | ✅ | `https://xz.justbuy.cloud`，pytest 4 passed |
-| 腾讯云 Docker + HTTPS + 备份/续期 | ✅ | `/api/health` ok |
-| 三个 Key | ✅ | AI 打分 4.5；POI 检索；AK 在包内 manifest |
-| 客户端主流程 | ✅ 模拟器验证 | 登录/注册/首页/写点评（百度地点建店）/想去/消息/我的/检查更新/安装升级 |
-| 百度地图 | ⚠️ 模拟器崩溃（EGL 配置），待真机 | `deploy/.tmp/shots/43_map_fixed.png` |
-| APK | ✅ 1.0.3(4) 最新 | `https://xz.justbuy.cloud/apks/4-824f7d2071d70e70ec075468c0208deb.apk` |
-| 文档 | ✅ | DESIGN / OPERATIONS / USER_GUIDE / README |
-| S8 真机 | ⏳ 需用户连接 | — |
-
-## 模拟器操作速查
-
-- 启动（带窗口）：`D:\AndroidSDK\emulator\emulator.exe -avd xz35 -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -memory 2048 -cores 4`
-- 装包：`deploy/scripts/emu.ps1 -Install <apk> -Serial emulator-5554`（debug 与 release 签名不同，切换需先 `-Uninstall`）
-- 驱动/截图：`deploy/scripts/emu-seq.ps1 -Steps "launch;tap:890,160;type:Starbucks;key:66;wait:6;shot:name"`（登录页键盘弹出后密码框 y≈1118、登录按钮 y≈1300；`back` 会关掉整个页面）
-- **别用 Android 36.1 playstore 镜像**（SurfaceFlinger 断言崩溃循环）；`-gpu host` 在这台 AMD 显卡上也崩，用 swiftshader。
+1. 插 USB 后立刻 `adb -s 98899a32564d445548 tcpip 5555`，然后 `adb connect 192.168.2.106:5555`（手机重启或换 Wi-Fi 后 IP 会变，`deploy/scripts/find-phone.ps1` 可扫网段；若 tcpip 模式被重启清掉需再插一次线）。
+2. 手机默认输入法是搜狗拼音，adb 输英文会被转成汉字：切到手机上已装的 **ADB Keyboard**（`adb shell ime set com.android.adbkeyboard/.AdbIME`），再用 `adb shell am broadcast -a ADB_INPUT_TEXT --es msg "任意中文"` 输入；测完切回搜狗。
+3. 熄屏后截图全黑：`settings put system screen_off_timeout 600000`，测完改回 120000；点亮 `input keyevent 224`。
+4. 百度地图用 `input tap` 识别不到点击，用 `input swipe x y x y 80`。
+5. 通用驱动脚本：`deploy/scripts/emu-seq.ps1 -Serial 192.168.2.106:5555 -Steps "launch;tap:x,y;wait:3;shot:name"`。
 
 ## 发版速查
 
-1. 改 `app/pubspec.yaml` 版本 → 2. `deploy/scripts/build-apk.ps1 -Universal` → 3. `deploy/scripts/publish-apk.ps1 -Apk release\xiaozhong-x.y.z-N-universal.apk -VersionName x.y.z -VersionCode N -Notes "..."`
+1. 改 `app/pubspec.yaml` 版本 → 2. `deploy/scripts/build-apk.ps1 -Universal` → 3. `deploy/scripts/publish-apk.ps1 -Apk release\xiaozhong-x.y.z-N-universal.apk -VersionName x.y.z -VersionCode N -Notes "..."` → 4. 装到 S8：`deploy/scripts/emu.ps1 -Install release\xiaozhong-x.y.z-N-arm64.apk -Serial 192.168.2.106:5555`。
+
+## 后续可选优化
+
+- 地图标记点击弹卡片（见上）；地图页底部加店铺列表条更实用。
+- 真机拍照写点评、点赞评论的消息通知实测。
+- 用户手册可按朋友反馈补充；百度地图 AK 配额默认足够（个人开发者每日配额）。

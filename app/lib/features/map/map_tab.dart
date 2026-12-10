@@ -10,6 +10,7 @@ import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import 'sized_baidu_map.dart';
 import 'marker_shim.dart';
 
 /// Baidu map with every shop as a marker; tapping a marker shows a summary card.
@@ -60,9 +61,20 @@ class _MapTabState extends ConsumerState<MapTab> {
       if (markers != null) _applyMarkers(markers);
     });
     controller.setMapClickedMarkerCallback(callback: (BMFMarker marker) {
+      final all = ref.read(mapMarkersProvider).value;
+      if (all == null || all.isEmpty) return;
       final id = int.tryParse(marker.identifier ?? '');
-      if (id == null) return;
-      final m = ref.read(mapMarkersProvider).value?.where((x) => x.id == id).firstOrNull;
+      MapMarker? m;
+      if (id != null) m = all.where((x) => x.id == id).firstOrNull;
+      // some native map modes do not echo the identifier: fall back to the title, then the nearest position
+      m ??= all.where((x) => x.name == marker.title).firstOrNull;
+      if (m == null && marker.position != null) {
+        m = all.reduce((a, b) {
+          final da = (a.lat - marker.position!.latitude) * (a.lat - marker.position!.latitude) + (a.lng - marker.position!.longitude) * (a.lng - marker.position!.longitude);
+          final db = (b.lat - marker.position!.latitude) * (b.lat - marker.position!.latitude) + (b.lng - marker.position!.longitude) * (b.lng - marker.position!.longitude);
+          return da <= db ? a : b;
+        });
+      }
       if (m != null) setState(() => _selected = m);
     });
     controller.setMapOnClickedMapBlankCallback(callback: (BMFCoordinate coord) {
@@ -93,15 +105,26 @@ class _MapTabState extends ConsumerState<MapTab> {
   @override
   Widget build(BuildContext context) {
     final markers = ref.watch(mapMarkersProvider);
+    // Pages pushed over this tab keep it alive in the shell navigator; a native platform view would
+    // stay on top of them, so only host the map while this route is the current one.
+    final isCurrent = ModalRoute.of(context)?.isCurrent ?? true;
     return Scaffold(
       body: Stack(
+        // loose stacks shrink to their non-positioned children (the search pill row); the map needs the whole body
+        fit: StackFit.expand,
         children: [
           Positioned.fill(
-            child: BMFMapWidget(onBMFMapCreated: _onMapCreated, mapOptions: _options),
+            child: isCurrent ? SizedBaiduMap(onCreated: _onMapCreated, mapOptions: _options) : const ColoredBox(color: Color(0xFFE8EEF2)),
           ),
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
+          // only the pill row is interactive; keep it pinned to the top so it never covers the map
+          Positioned(
+            left: 12,
+            right: 12,
+            top: 0,
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+              padding: const EdgeInsets.only(top: 12),
               child: Row(children: [
                 InkWell(
                   onTap: () => context.push('/home/shops'),
@@ -124,6 +147,7 @@ class _MapTabState extends ConsumerState<MapTab> {
                   ),
               ]),
             ),
+          ),
           ),
           if (markers.hasError)
             Positioned(

@@ -72,7 +72,14 @@ powershell -ExecutionPolicy Bypass -File deploy\scripts\publish-apk.ps1 -Apk rel
 
 功能：概览 · 用户（查看真实姓名/手机/微信、封禁、重置密码、删除）· 店铺（编辑、隐藏、删除、合并重复）· 点评（查看 AI 结果、人工改分、隐藏/删除、重新打分）· 品类与维度 · AI 评分（改规则提示词、换模型、一键重打分、失败重试）· App 版本（上传 APK 发布更新）。
 
-## 6. 常见问题
+## 6. 真机调试（三星 Galaxy S8）
+
+- Wi-Fi adb：插线后 `adb -s 98899a32564d445548 tcpip 5555`，再 `adb connect 192.168.2.106:5555`（IP 以手机实际 Wi-Fi 为准，`deploy/scripts/find-phone.ps1` 可扫网段）。
+- 输入文字：手机默认搜狗拼音会把 adb 输入转成汉字，先 `adb shell ime set com.android.adbkeyboard/.AdbIME`，再 `adb shell am broadcast -a ADB_INPUT_TEXT --es msg "文字"`（支持中文），用完切回搜狗。
+- 熄屏会让截图全黑：`adb shell settings put system screen_off_timeout 600000`，用完改回。
+- 驱动脚本：`deploy/scripts/emu.ps1`（装包/启动/截图）与 `emu-seq.ps1`（点击/输入/等待/截图步骤）。
+
+## 7. 常见问题
 
 - **AI 评分失败**：后台「AI 评分」页看任务错误；多半是 Key 未填/配额/模型名；改完 `.env` 后 `systemctl restart xiaozhong`。
 - **地图空白**：`app/android/baidu.properties` 的 `release.ak` 没填或 SHA1/包名不匹配。
