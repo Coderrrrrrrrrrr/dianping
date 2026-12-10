@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     ai_max_attempts: int = 5
 
     baidu_server_ak: str = ""
+    amap_web_key: str = ""  # optional: exact Amap place-page link resolution (restapi.amap.com)
 
     admin_username: str = "admin"
     admin_password: str = "change-me-too"

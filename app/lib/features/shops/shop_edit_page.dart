@@ -9,6 +9,7 @@ import '../../core/api.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/widgets.dart';
+import 'shop_source.dart';
 
 /// Create or edit a shop. [prefill] carries Baidu POI fields when coming from the picker.
 class ShopEditPage extends ConsumerStatefulWidget {
@@ -35,6 +36,24 @@ class _ShopEditPageState extends ConsumerState<ShopEditPage> {
   final List<String> _photos = [];
   String? _baiduUid;
   Shop? _existing;
+  final List<String> _nearby = [];
+
+  /// Fills the form from a location fix or a resolved share link (empty values never overwrite what the user typed).
+  void _applyPrefill(Map<String, String> p, {List<String> nearby = const []}) {
+    setState(() {
+      if ((p['name'] ?? '').isNotEmpty) _name.text = p['name']!;
+      if ((p['address'] ?? '').isNotEmpty) _address.text = p['address']!;
+      if ((p['city'] ?? '').isNotEmpty) _city.text = p['city']!;
+      if ((p['district'] ?? '').isNotEmpty) _district.text = p['district']!;
+      if ((p['lat'] ?? '').isNotEmpty) _lat.text = p['lat']!;
+      if ((p['lng'] ?? '').isNotEmpty) _lng.text = p['lng']!;
+      if ((p['phone'] ?? '').isNotEmpty) _phone.text = p['phone']!;
+      if ((p['uid'] ?? '').isNotEmpty) _baiduUid = p['uid'];
+      _nearby
+        ..clear()
+        ..addAll(nearby);
+    });
+  }
 
   @override
   void initState() {
@@ -51,6 +70,15 @@ class _ShopEditPageState extends ConsumerState<ShopEditPage> {
     _baiduUid = (p['uid'] ?? '').isEmpty ? null : p['uid'];
     if (widget.shopId != null) {
       _loadExisting();
+    } else if (p['autolocate'] == '1') {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        try {
+          final r = await useCurrentLocation(ref.read(apiServiceProvider));
+          if (mounted) _applyPrefill(r.prefill, nearby: r.nearby);
+        } catch (e) {
+          if (mounted) toast(context, errorMessage(e));
+        }
+      });
     }
   }
 
@@ -155,6 +183,29 @@ class _ShopEditPageState extends ConsumerState<ShopEditPage> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (isNew) ...[
+              ShopSourceButtons(
+                onLocated: (p, nearby) async => _applyPrefill(p, nearby: nearby),
+                onLink: (p) async => _applyPrefill(p),
+              ),
+              if (_nearby.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text('附近的地方（点一下填成店名）：', style: TextStyle(fontSize: 12, color: Colors.black45)),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final n in _nearby)
+                      ActionChip(
+                        label: Text(n, style: const TextStyle(fontSize: 12)),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => setState(() => _name.text = n),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 14),
+            ],
             TextFormField(controller: _name, decoration: const InputDecoration(labelText: '店铺名称', prefixIcon: Icon(Icons.storefront_outlined)), validator: (v) => (v == null || v.trim().isEmpty) ? '请填写店名' : null),
             const SizedBox(height: 12),
             DropdownButtonFormField<int>(

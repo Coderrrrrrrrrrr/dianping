@@ -8,6 +8,7 @@ import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import 'shop_source.dart';
 
 /// Pick an existing shop (server search) or a Baidu POI (to create it) before writing a review.
 /// Baidu returns city aggregates for nationwide brand queries, so a city is always sent.
@@ -115,6 +116,29 @@ class _PoiPickerPageState extends ConsumerState<PoiPickerPage> {
                   ),
                   onChanged: (_) => setState(() {}),
                   onSubmitted: (_) => _searchNow(),
+                ),
+              ),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Row(children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.my_location, size: 18),
+                  label: const Text('当前位置新建', style: TextStyle(fontSize: 13)),
+                  onPressed: () => context.push('/shops/new?autolocate=1&mode=${widget.mode}'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.link, size: 18),
+                  label: const Text('分享链接导入', style: TextStyle(fontSize: 13)),
+                  onPressed: () async {
+                    final p = await promptShareLink(context, ref.read(apiServiceProvider));
+                    if (p != null && mounted) context.push('/shops/new?${queryFromPrefill(p, mode: widget.mode)}');
+                  },
                 ),
               ),
             ]),

@@ -131,6 +131,9 @@ def test_full_flow(client):
     assert client.get(f"/api/shops/{shop['id']}/similar").json() == []
 
     # AI job fails fast without a key and marks the review
+    from app.ai.worker import wake
+
+    wake()
     deadline = time.time() + 10
     while time.time() < deadline:
         st = client.get(f"/api/shops/{shop['id']}/reviews?shop_id={shop['id']}", headers=h)
@@ -138,6 +141,7 @@ def test_full_flow(client):
         if mine and mine[0]["ai_status"] in ("failed", "done"):
             break
         time.sleep(0.3)
+        wake()
     mine = client.get("/api/me/reviews", headers=h).json()["items"]
     assert mine[0]["ai_status"] in ("failed", "done"), mine
 
@@ -251,6 +255,12 @@ def test_ai_pipeline(client, monkeypatch):
     assert sim and sim[0]["id"] == s2 and "牛肉面" not in sim[0]["shared_tags"]  # s2's only tag is 广告 -> nearby same-category fallback
     hot = client.get("/api/shops/hot").json()
     assert hot[0]["id"] == s1
+
+    # share-link import / coordinate conversion endpoints
+    r = client.post("/api/geo/import_link", json={"url": "https://example.com/x"}, headers=h)
+    assert r.status_code == 400 and "暂不支持" in r.json()["detail"]
+    r = client.get("/api/geo/convert", params={"lat": 39.9, "lng": 116.4, "coord": "wgs84"}, headers=h)
+    assert r.status_code == 200 and r.json()["lng"] > 116.4
 
 
 def app_settings():

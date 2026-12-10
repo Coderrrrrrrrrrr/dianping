@@ -9,6 +9,14 @@
 -keep class com.baidu.platform.** { *; }
 -keep class com.baidu.flutter.** { *; }
 -keep class com.baidu.flutter_bmfmap.** { *; }
+# --- Baidu Location SDK (same JNI/reflection story; without this it fails with errorCode 162 "can not decrypt the request query")
+-keep class com.baidu.location.** { *; }
+-keep class com.baidu.lbsapi.** { *; }
+-keep class com.baidu.geofence.** { *; }
+-keep class com.baidu.flutter_bmflocation.** { *; }
+-keep class com.baidu.platform.** { *; }
+-dontwarn com.baidu.location.**
+-dontwarn com.baidu.flutter_bmflocation.**
 -dontwarn com.baidu.**
 -dontwarn vi.com.**
 

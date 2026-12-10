@@ -214,6 +214,20 @@ class ApiService {
     return ((j['items'] as List?) ?? []).map((e) => Poi.fromJson(e as Map<String, dynamic>)).toList();
   }
 
+  // ---- geo / share links ----
+  /// Resolves an Amap / Baidu Maps share link; may return `pending` + `candidates` (Baidu POIs) for place-page links.
+  Future<Map<String, dynamic>> importLink(String url) async =>
+      (await _dio.post('/api/geo/import_link', data: {'url': url})).data as Map<String, dynamic>;
+
+  /// Phone GPS (WGS-84) or Amap/Tencent (GCJ-02) coordinates -> BD-09 (what the app and Baidu map use).
+  Future<({double lat, double lng})> convertCoords(double lat, double lng, {String coord = 'wgs84'}) async {
+    final j = (await _dio.get('/api/geo/convert', queryParameters: {'lat': lat, 'lng': lng, 'coord': coord})).data as Map<String, dynamic>;
+    return (lat: (j['lat'] as num).toDouble(), lng: (j['lng'] as num).toDouble());
+  }
+
+  Future<Map<String, dynamic>> reverseGeocode(double lat, double lng) async =>
+      (await _dio.get('/api/geo/reverse_geocode', queryParameters: {'lat': lat, 'lng': lng})).data as Map<String, dynamic>;
+
   // ---- app updates ----
   Future<AppVersion?> checkUpdate(int versionCode) async {
     final r = await _dio.get('/api/app/latest', queryParameters: {'platform': 'android', 'version_code': versionCode});

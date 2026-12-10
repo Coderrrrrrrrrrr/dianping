@@ -11,7 +11,7 @@ from .ai.worker import start_worker, stop_worker
 from .config import get_settings
 from .db import Base, engine
 from .routers import app as app_routes
-from .routers import auth, baidu, me, reviews, shops, users
+from .routers import auth, baidu, links, me, reviews, shops, users
 from .seed import seed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -44,7 +44,7 @@ def create_app() -> FastAPI:
             allow_methods=["*"],
             allow_headers=["*"],
         )
-    for r in (auth.router, users.router, shops.router, reviews.router, me.router, baidu.router, app_routes.router):
+    for r in (auth.router, users.router, shops.router, reviews.router, me.router, baidu.router, links.router, app_routes.router):
         app.include_router(r)
     from .admin import router as admin_router
 
