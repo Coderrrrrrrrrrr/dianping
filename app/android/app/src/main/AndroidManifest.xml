@@ -79,5 +79,22 @@
             <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="baidumap"/>
         </intent>
+        <!-- map apps we can hand a destination to (package visibility on Android 11+) -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="amapuri"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="androidamap"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="qqmap"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="mapqqmap"/>
+        </intent>
     </queries>
 </manifest>

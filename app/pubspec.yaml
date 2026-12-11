@@ -1,7 +1,7 @@
 name: xiaozhong_dianping
 description: "小众点评 —— 朋友圈子的店铺点评 App（AI 打分）"
 publish_to: 'none'
-version: 1.1.0+6
+version: 1.1.1+7
 
 environment:
   sdk: ^3.13.2

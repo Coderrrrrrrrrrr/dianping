@@ -17,6 +17,7 @@ import '../../core/utils.dart';
 import '../../core/widgets.dart';
 import '../home/home_tab.dart';
 import '../map/marker_shim.dart';
+import '../map/map_nav.dart';
 import '../map/sized_baidu_map.dart';
 
 class ShopDetailPage extends ConsumerStatefulWidget {
@@ -196,7 +197,9 @@ class _ShopDetailPageState extends ConsumerState<ShopDetailPage> {
                       const SizedBox(width: 6),
                       Expanded(child: Text(shop.address.isEmpty ? '暂无地址' : shop.address, style: const TextStyle(fontSize: 14))),
                       TextButton.icon(
-                        onPressed: shop.lat != 0 && shop.lng != 0 ? () => openBaiduNav(lat: shop.lat, lng: shop.lng, name: shop.name) : null,
+                        onPressed: shop.lat != 0 && shop.lng != 0
+                            ? () => chooseMapNav(context, lat: shop.lat, lng: shop.lng, name: shop.name, address: shop.address)
+                            : null,
                         icon: const Icon(Icons.near_me_outlined, size: 16),
                         label: const Text('导航'),
                       ),
