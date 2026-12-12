@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_baidu_mapapi_base/flutter_baidu_mapapi_base.dart' show BMFCoordinate;
@@ -24,13 +23,29 @@ Future<BaiduLocation> locateOnce() async {
   // The native side applies the privacy flag synchronously but never replies to this call (plugin bug), so don't await it.
   unawaited(plugin.setAgreePrivacy(true).timeout(const Duration(seconds: 2)).catchError((_) => false));
   await plugin.prepareLoc(
-    BaiduLocationAndroidOption(coordType: BMFLocationCoordType.bd09ll, isNeedAddress: true, isNeedLocationPoiList: true, scanspan: 1000).getMap(),
+    BaiduLocationAndroidOption(
+      coordType: BMFLocationCoordType.bd09ll,
+      openGps: true,
+      isNeedAddress: true,
+      isNeedLocationDescribe: true,
+      isNeedLocationPoiList: true,
+      isNeedNewVersionRgc: true,
+      scanspan: 1000,
+    ).getMap(),
     BaiduLocationIOSOption(coordType: BMFLocationCoordType.bd09ll).getMap(),
   );
   final completer = Completer<BaiduLocation>();
   BaiduLocation? lastFailure;
   plugin.singleLocationCallback(callback: (BaiduLocation result) {
-    if ((result.errorCode ?? 0) == 0 && result.latitude != null) {
+    // Android plugin puts BDLocation.getLocType() into errorCode on success:
+    // 61 = GPS, 161 = Network, 66 = Offline; iOS uses null / 0.
+    // Baidu SDK also uses Double.MIN_VALUE (4.9e-324) as an invalid-coordinate sentinel.
+    final code = result.errorCode ?? result.locType;
+    final okCode = code == null || code == 0 || code == 61 || code == 161 || code == 66;
+    final lat = result.latitude;
+    final lng = result.longitude;
+    final validCoord = lat != null && lng != null && lat.abs() > 0.0001 && lng.abs() > 0.0001 && lat.abs() <= 90 && lng.abs() <= 180;
+    if (okCode && validCoord) {
       if (!completer.isCompleted) completer.complete(result);
     } else {
       lastFailure = result;
@@ -39,8 +54,8 @@ Future<BaiduLocation> locateOnce() async {
   await plugin.singleLocation({});
   try {
     return await completer.future.timeout(const Duration(seconds: 25), onTimeout: () {
-      final code = lastFailure?.errorCode;
-      if (code == 162) throw ApiException('定位鉴权失败（162）：这个百度地图 AK 没有开通「定位」服务，请管理员在百度控制台勾选后再试');
+      final code = lastFailure?.errorCode ?? lastFailure?.locType;
+      if (code == 162) throw ApiException('定位鉴权失败（162）：请检查百度地图 Android AK 是否已勾选「定位」服务');
       if (code == 62 || code == 63 || code == 68) throw ApiException('暂时拿不到位置（$code）：请打开 Wi-Fi/移动网络，或到窗边再试');
       throw ApiException('定位超时（${code ?? '无响应'}），请稍后重试');
     });
@@ -52,7 +67,12 @@ Future<BaiduLocation> locateOnce() async {
 /// "Use my current location": Baidu fix -> reverse-geocoded address + nearby POI names to use as the shop name.
 Future<({Map<String, String> prefill, List<String> nearby})> useCurrentLocation(ApiService api) async {
   final loc = await locateOnce();
-  final geo = await api.reverseGeocode(loc.latitude!, loc.longitude!);
+  Map<String, dynamic> geo = const {};
+  try {
+    geo = await api.reverseGeocode(loc.latitude!, loc.longitude!);
+  } catch (_) {
+    // Fall back to the address / POI list returned directly by the Baidu location SDK.
+  }
   final formatted = (geo['address'] ?? '').toString();
   return (
     prefill: {
@@ -62,26 +82,25 @@ Future<({Map<String, String> prefill, List<String> nearby})> useCurrentLocation(
       'city': (geo['city'] ?? loc.city ?? '').toString(),
       'district': (geo['district'] ?? loc.district ?? '').toString(),
     },
-    nearby: _poiNames(loc.poiList, (geo['nearby_pois'] as List?) ?? const []),
+    nearby: _poiNames(loc.pois, (geo['nearby_pois'] as List?) ?? const []),
   );
 }
 
-List<String> _poiNames(String? poiList, List<dynamic> fallback) {
+List<String> _poiNames(List<BaiduPoiList>? pois, List<dynamic> fallback) {
   final names = <String>[];
-  try {
-    final decoded = poiList == null ? null : jsonDecode(poiList);
-    if (decoded is List) {
-      for (final p in decoded) {
-        final n = (p is Map ? (p['name'] ?? p['poiName'])?.toString() : p?.toString()) ?? '';
-        if (n.isNotEmpty) names.add(n);
-      }
-    }
-  } catch (_) {}
-  for (final n in fallback) {
-    final s = n.toString();
-    if (s.isNotEmpty && !names.contains(s)) names.add(s);
+  void add(String? s) {
+    final v = (s ?? '').trim();
+    if (v.isNotEmpty && !names.contains(v)) names.add(v);
   }
-  return names;
+  if (pois != null) {
+    for (final p in pois) {
+      add(p.name);
+    }
+  }
+  for (final n in fallback) {
+    add(n?.toString());
+  }
+  return names.take(8).toList();
 }
 
 /// Nearby POIs around a BD-09 coordinate (used by the map tab's "create a shop here" flow).
@@ -190,26 +209,42 @@ Future<Map<String, String>?> promptShareLink(BuildContext context, ApiService ap
 }
 
 /// The two "where does this shop come from" actions: current location, or a pasted share link.
-class ShopSourceButtons extends StatelessWidget {
+class ShopSourceButtons extends StatefulWidget {
   final Future<void> Function(Map<String, String> prefill, List<String> nearby) onLocated;
   final Future<void> Function(Map<String, String> prefill) onLink;
-  const ShopSourceButtons({super.key, required this.onLocated, required this.onLink});
+  final bool locating;
+  const ShopSourceButtons({super.key, required this.onLocated, required this.onLink, this.locating = false});
+
+  @override
+  State<ShopSourceButtons> createState() => _ShopSourceButtonsState();
+}
+
+class _ShopSourceButtonsState extends State<ShopSourceButtons> {
+  bool _busy = false;
 
   @override
   Widget build(BuildContext context) {
+    final locating = widget.locating || _busy;
     return Row(children: [
       Expanded(
         child: OutlinedButton.icon(
-          icon: const Icon(Icons.my_location, size: 18),
-          label: const Text('使用当前位置', style: TextStyle(fontSize: 13)),
-          onPressed: () async {
-            try {
-              final r = await useCurrentLocation(ProviderScope.containerOf(context, listen: false).read(apiServiceProvider));
-              await onLocated(r.prefill, r.nearby);
-            } catch (e) {
-              if (context.mounted) toast(context, errorMessage(e));
-            }
-          },
+          icon: locating
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.my_location, size: 18),
+          label: Text(locating ? '定位中…' : '使用当前位置', style: const TextStyle(fontSize: 13)),
+          onPressed: locating
+              ? null
+              : () async {
+                  setState(() => _busy = true);
+                  try {
+                    final r = await useCurrentLocation(ProviderScope.containerOf(context, listen: false).read(apiServiceProvider));
+                    await widget.onLocated(r.prefill, r.nearby);
+                  } catch (e) {
+                    if (mounted) toast(this.context, errorMessage(e));
+                  } finally {
+                    if (mounted) setState(() => _busy = false);
+                  }
+                },
         ),
       ),
       const SizedBox(width: 8),
@@ -219,7 +254,7 @@ class ShopSourceButtons extends StatelessWidget {
           label: const Text('分享链接导入', style: TextStyle(fontSize: 13)),
           onPressed: () async {
             final p = await promptShareLink(context, ProviderScope.containerOf(context, listen: false).read(apiServiceProvider));
-            if (p != null) await onLink(p);
+            if (p != null) await widget.onLink(p);
           },
         ),
       ),

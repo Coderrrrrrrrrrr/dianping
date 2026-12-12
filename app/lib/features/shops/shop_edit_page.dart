@@ -33,6 +33,7 @@ class _ShopEditPageState extends ConsumerState<ShopEditPage> {
   late final TextEditingController _hours;
   int? _categoryId;
   bool _saving = false;
+  bool _locating = false;
   final List<String> _photos = [];
   String? _baiduUid;
   Shop? _existing;
@@ -71,12 +72,18 @@ class _ShopEditPageState extends ConsumerState<ShopEditPage> {
     if (widget.shopId != null) {
       _loadExisting();
     } else if (p['autolocate'] == '1') {
+      _locating = true;
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         try {
           final r = await useCurrentLocation(ref.read(apiServiceProvider));
-          if (mounted) _applyPrefill(r.prefill, nearby: r.nearby);
+          if (mounted) {
+            _applyPrefill(r.prefill, nearby: r.nearby);
+            toast(context, '已获取当前位置');
+          }
         } catch (e) {
           if (mounted) toast(context, errorMessage(e));
+        } finally {
+          if (mounted) setState(() => _locating = false);
         }
       });
     }
@@ -185,6 +192,7 @@ class _ShopEditPageState extends ConsumerState<ShopEditPage> {
           children: [
             if (isNew) ...[
               ShopSourceButtons(
+                locating: _locating,
                 onLocated: (p, nearby) async => _applyPrefill(p, nearby: nearby),
                 onLink: (p) async => _applyPrefill(p),
               ),

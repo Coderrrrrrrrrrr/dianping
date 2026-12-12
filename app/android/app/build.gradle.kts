@@ -51,6 +51,20 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            // Baidu's pre-obfuscated liblocSDK8b.so places SHT_DYNAMIC at section index 0;
+            // NDK 28 llvm-strip overwrites index 0 with SHT_NULL, causing Android 8 linker
+            // to reject it (".dynamic section header was not found") and triggering error 162.
+            keepDebugSymbols += setOf(
+                "**/liblocSDK8b.so",
+                "**/libBaiduMapSDK_*.so",
+                "**/libindoor.so",
+                "**/libtiny_magic.so",
+            )
+        }
+    }
+
     buildTypes {
         debug {
             manifestPlaceholders["BAIDU_MAP_AK"] = baiduAkDebug

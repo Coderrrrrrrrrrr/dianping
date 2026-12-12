@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/legacy.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
@@ -17,14 +16,13 @@ class ShopsFilter {
   const ShopsFilter({this.categoryId, this.q = '', this.sort = 'hot'});
   ShopsFilter copyWith({int? categoryId, bool clearCategory = false, String? q, String? sort}) =>
       ShopsFilter(categoryId: clearCategory ? null : (categoryId ?? this.categoryId), q: q ?? this.q, sort: sort ?? this.sort);
+
+  @override
+  bool operator ==(Object other) => other is ShopsFilter && other.categoryId == categoryId && other.q == q && other.sort == sort;
+
+  @override
+  int get hashCode => Object.hash(categoryId, q, sort);
 }
-
-final shopsFilterProvider = StateProvider.autoDispose<ShopsFilter>((ref) {
-  final q = ref.watch(_initialQueryProvider);
-  return ShopsFilter(categoryId: q['category_id'], q: q['q'] ?? '', sort: q['sort'] ?? 'hot');
-});
-
-final _initialQueryProvider = StateProvider<Map<String, dynamic>>((ref) => const {});
 
 class ShopsPage extends ConsumerStatefulWidget {
   const ShopsPage({super.key});
@@ -37,26 +35,35 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
   final _search = TextEditingController();
   final _scroll = ScrollController();
   final List<Shop> _items = [];
+  ShopsFilter _filter = const ShopsFilter();
   int _page = 1;
+  int _reqGen = 0;
   bool _hasMore = true;
   bool _loadingMore = false;
   bool _firstLoaded = false;
+  bool _initialized = false;
 
   @override
   void initState() {
     super.initState();
-    final extra = GoRouterState.of(context).uri.queryParameters;
-    Future.microtask(() {
-      ref.read(_initialQueryProvider.notifier).state = {
-        'category_id': int.tryParse(extra['category_id'] ?? ''),
-        'q': extra['q'],
-        'sort': extra['sort'],
-      };
-      _search.text = extra['q'] ?? '';
-    });
     _scroll.addListener(() {
-      if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 300 && _hasMore && !_loadingMore) _loadMore();
+      if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 300 && _hasMore && !_loadingMore) _loadMore(_reqGen);
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialized) return;
+    _initialized = true;
+    final extra = GoRouterState.of(context).uri.queryParameters;
+    _filter = ShopsFilter(
+      categoryId: int.tryParse(extra['category_id'] ?? ''),
+      q: extra['q'] ?? '',
+      sort: extra['sort'] ?? 'hot',
+    );
+    _search.text = _filter.q;
+    Future.microtask(_reset);
   }
 
   @override
@@ -66,30 +73,47 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
     super.dispose();
   }
 
-  Future<void> _reset() async {
-    _items.clear();
-    _page = 1;
-    _hasMore = true;
-    _firstLoaded = false;
-    await _loadMore();
+  void _setFilter(ShopsFilter next) {
+    if (next == _filter) return;
+    setState(() => _filter = next);
+    _reset();
   }
 
-  Future<void> _loadMore() async {
-    final f = ref.read(shopsFilterProvider);
+  Future<void> _reset() async {
+    final gen = ++_reqGen;
+    setState(() {
+      _items.clear();
+      _page = 1;
+      _hasMore = true;
+      _firstLoaded = false;
+    });
+    await _loadMore(gen);
+  }
+
+  Future<void> _loadMore(int gen) async {
+    final f = _filter;
     if (_items.isEmpty && f.q.trim().length == 1) return; // avoid searching on a single char
+    final page = _page;
     setState(() => _loadingMore = true);
     try {
-      final result = await ref.read(apiServiceProvider).shops(categoryId: f.categoryId, q: f.q, sort: f.sort, page: _page, pageSize: 20);
-      if (!mounted) return;
+      final result = await ref.read(apiServiceProvider).shops(categoryId: f.categoryId, q: f.q, sort: f.sort, page: page, pageSize: 20);
+      if (!mounted || gen != _reqGen) return;
       setState(() {
-        _items.addAll(result.items);
+        if (page == 1) {
+          _items
+            ..clear()
+            ..addAll(result.items);
+        } else {
+          final seen = _items.map((e) => e.id).toSet();
+          _items.addAll(result.items.where((e) => !seen.contains(e.id)));
+        }
         _hasMore = result.hasMore;
-        _page += 1;
+        _page = page + 1;
         _loadingMore = false;
         _firstLoaded = true;
       });
     } catch (e) {
-      if (mounted) {
+      if (mounted && gen == _reqGen) {
         setState(() {
           _loadingMore = false;
           _firstLoaded = true;
@@ -101,21 +125,15 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final filter = ref.watch(shopsFilterProvider);
+    final filter = _filter;
     final cats = ref.watch(categoriesProvider).value ?? const <Category>[];
-    ref.listen<ShopsFilter>(shopsFilterProvider, (prev, next) {
-      if (prev != next) _reset();
-    });
-    if (!_firstLoaded && !_loadingMore) {
-      Future.microtask(_reset);
-    }
     return Scaffold(
       appBar: AppBar(
         title: TextField(
           controller: _search,
           decoration: const InputDecoration(hintText: '搜索店铺、地址、地区', isDense: true, prefixIcon: Icon(Icons.search, size: 20)),
           textInputAction: TextInputAction.search,
-          onSubmitted: (v) => ref.read(shopsFilterProvider.notifier).state = filter.copyWith(q: v.trim()),
+          onSubmitted: (v) => _setFilter(filter.copyWith(q: v.trim())),
         ),
         actions: [
           IconButton(
@@ -135,7 +153,7 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: ChoiceChip(label: const Text('全部'), selected: filter.categoryId == null, onSelected: (_) => ref.read(shopsFilterProvider.notifier).state = filter.copyWith(clearCategory: true)),
+                  child: ChoiceChip(label: const Text('全部'), selected: filter.categoryId == null, onSelected: (_) => _setFilter(filter.copyWith(clearCategory: true))),
                 ),
                 for (final c in cats)
                   Padding(
@@ -143,7 +161,7 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
                     child: ChoiceChip(
                       label: Text('${c.emoji} ${c.name}'),
                       selected: filter.categoryId == c.id,
-                      onSelected: (_) => ref.read(shopsFilterProvider.notifier).state = filter.copyWith(categoryId: c.id),
+                      onSelected: (_) => _setFilter(filter.copyWith(categoryId: c.id)),
                     ),
                   ),
               ],
@@ -161,7 +179,7 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
                     label: Text(s.$2),
                     selected: filter.sort == s.$1,
                     visualDensity: VisualDensity.compact,
-                    onSelected: (_) => ref.read(shopsFilterProvider.notifier).state = filter.copyWith(sort: s.$1),
+                    onSelected: (_) => _setFilter(filter.copyWith(sort: s.$1)),
                   ),
                 ),
             ]),
