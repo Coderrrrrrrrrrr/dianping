@@ -2,7 +2,7 @@
 #   backup-github.ps1 -Branch dev/2026-12-12 [-AllowMain] [-Tag v1.1.1]
 param([string]$Branch = '', [switch]$AllowMain, [string]$Tag = '')
 $ErrorActionPreference = 'Continue'
-$proj = Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+$proj = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $token = ([IO.File]::ReadAllText((Join-Path $proj '.secret\github-token.txt'))).Trim()
 if (-not $token) { Write-Output 'no token in deploy/.secret/github-token.txt'; exit 1 }
 $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$token"))
