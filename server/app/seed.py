@@ -1,32 +1,69 @@
-"""First-run data: categories with scoring dims, AI rubric, admin account."""
+"""First-run data: two-level categories with boards & scoring dims, AI rubric, admin account."""
 from .ai.scoring import DEFAULT_RUBRIC
 from .config import get_settings
 from .db import session_scope
-from .models import AISettings, Category, User
+from .groups import DEFAULT_CATEGORIES, GROUPS, LEGACY, LEGACY_GROUPS, get_group
+from .models import AISettings, Category, Shop, SyncVersion, User
 from .security import hash_password
+from .sync_state import bump_categories
 
-DEFAULT_CATEGORIES = [
-    ("美食", "🍜", ["口味", "环境", "服务", "性价比"]),
-    ("饮品/咖啡", "☕", ["口味", "环境", "服务", "性价比"]),
-    ("甜品/烘焙", "🍰", ["口味", "环境", "服务", "性价比"]),
-    ("酒吧/清吧", "🍸", ["口味", "环境", "服务", "性价比"]),
-    ("购物", "🛍️", ["服务", "环境", "性价比"]),
-    ("丽人/美发", "💅", ["服务", "环境", "性价比"]),
-    ("休闲娱乐", "🎮", ["服务", "环境", "性价比"]),
-    ("运动健身", "🏋️", ["服务", "环境", "性价比"]),
-    ("生活服务", "🧰", ["服务", "环境", "性价比"]),
-    ("景点/户外", "⛰️", ["环境", "服务", "性价比"]),
-    ("住宿", "🛏️", ["服务", "环境", "性价比"]),
-    ("其他", "📍", ["服务", "环境", "性价比"]),
-]
+
+def _seed_fresh_categories(db) -> None:
+    for i, (group_key, name, emoji) in enumerate(DEFAULT_CATEGORIES):
+        g = GROUPS[group_key]
+        db.add(
+            Category(
+                name=name,
+                emoji=emoji,
+                group=group_key,
+                color="",
+                ai_hint="",
+                dims=list(g["dims"]),
+                sort=i,
+            )
+        )
+
+
+def _upgrade_legacy_categories(db) -> None:
+    """Handles databases upgraded from v1.1 (flat 12 categories tagged with group='legacy')."""
+    legacy_rows = db.query(Category).filter(Category.group == LEGACY).all()
+    if not legacy_rows:
+        return
+    has_shops = db.query(Shop).count() > 0
+    if not has_shops:
+        # Clean upgrade when no places exist yet: replace flat v1 categories with the new two-level set
+        db.query(Category).delete()
+        db.flush()
+        _seed_fresh_categories(db)
+        bump_categories(db)
+        return
+
+    # Existing places present: keep every legacy category id intact, map its board, and add missing boards (e.g. source)
+    for c in legacy_rows:
+        c.group = LEGACY_GROUPS.get(c.name, "life")
+    existing_names = {c.name for c in db.query(Category).all()}
+    next_sort = (max((c.sort for c in db.query(Category).all()), default=0)) + 1
+    for group_key, name, emoji in DEFAULT_CATEGORIES:
+        if group_key == "source" and name not in existing_names:
+            g = GROUPS[group_key]
+            db.add(Category(name=name, emoji=emoji, group=group_key, dims=list(g["dims"]), sort=next_sort))
+            next_sort += 1
+    bump_categories(db)
 
 
 def seed() -> None:
     s = get_settings()
     with session_scope() as db:
         if db.query(Category).count() == 0:
-            for i, (name, emoji, dims) in enumerate(DEFAULT_CATEGORIES):
-                db.add(Category(name=name, emoji=emoji, dims=dims, sort=i))
+            _seed_fresh_categories(db)
+        else:
+            _upgrade_legacy_categories(db)
+        # Ensure every category has a valid group key
+        for c in db.query(Category).all():
+            if c.group not in GROUPS:
+                c.group = get_group(c.group)["key"]
+        if db.get(SyncVersion, "categories") is None:
+            db.add(SyncVersion(scope="categories", version=1))
         if db.get(AISettings, 1) is None:
             db.add(
                 AISettings(

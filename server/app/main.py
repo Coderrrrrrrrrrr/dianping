@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from .ai.worker import start_worker, stop_worker
 from .config import get_settings
 from .db import Base, engine
+from .migrate import migrate
 from .routers import app as app_routes
 from .routers import auth, baidu, links, me, reviews, shops, users
 from .seed import seed
@@ -20,6 +21,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(engine)
+    migrate(engine)
     seed()
     start_worker()
     yield

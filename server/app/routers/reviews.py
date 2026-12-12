@@ -9,6 +9,7 @@ from ..deps import CurrentUser, DbSession, OptionalUser
 from ..models import Favorite, Notification, Review, ReviewComment, ReviewLike, ReviewPhoto, Shop
 from ..schemas import comment, review
 from ..storage import ImageError, delete_media, save_image
+from ..sync_state import bump_category_data
 
 router = APIRouter(prefix="/api", tags=["reviews"])
 
@@ -86,6 +87,7 @@ def create_review(shop_id: int, body: ReviewIn, user: CurrentUser, db: DbSession
     db.commit()
     db.refresh(r)
     shop.review_count = (shop.review_count or 0) + 1
+    bump_category_data(db, shop.category_id)
     enqueue(db, "score_review", r.id)
     db.commit()
     db.refresh(r)

@@ -2,30 +2,40 @@
 {% set section='categories' %}
 {% block title %}品类与维度{% endblock %}
 {% block content %}
-<h1>品类与评分维度</h1>
-<p class="muted">每个品类有自己的评分维度；修改后只影响之后的打分，已有点评可以到「AI 评分」页一键重打分。</p>
+<h1>板块、品类与评分维度</h1>
+<p class="muted">两级结构：一级板块（吃喝 / 玩乐 / 溯源 / 实用）决定默认维度、场景字段和默认可见性；二级类目可自定义名称、维度和 AI 补充指引。</p>
 {% for c in cats %}
-<form method="post" action="/admin/categories" class="card row">
+<form method="post" action="/admin/categories" class="card">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="id" value="{{ c.id }}">
-  <div style="max-width:80px"><label>排序</label><input name="sort" value="{{ c.sort }}"></div>
-  <div style="max-width:80px"><label>图标</label><input name="emoji" value="{{ c.emoji }}"></div>
-  <div style="max-width:180px"><label>名称</label><input name="name" value="{{ c.name }}"></div>
-  <div><label>评分维度（逗号分隔）</label><input name="dims" value="{{ c.dims|join(', ') }}"></div>
-  <div style="flex:0 0 auto"><label>店铺数</label><div style="padding:7px 0">{{ counts.get(c.id, 0) }}</div></div>
-  <div style="flex:0 0 auto">
-    <button class="btn brand" style="margin-top:22px">保存</button>
-    <button class="btn danger" style="margin-top:22px" formaction="/admin/categories/{{ c.id }}/delete" formmethod="post" {{ 'disabled' if counts.get(c.id, 0) }} title="{{ '该品类下还有店铺' if counts.get(c.id, 0) }}">删除</button>
+  <div class="row">
+    <div style="max-width:70px"><label>排序</label><input name="sort" value="{{ c.sort }}"></div>
+    <div style="max-width:130px"><label>所属板块</label><select name="group">{% for g in groups %}<option value="{{ g.key }}" {{ 'selected' if c.group==g.key }}>{{ g.emoji }} {{ g.name }}</option>{% endfor %}</select></div>
+    <div style="max-width:70px"><label>图标</label><input name="emoji" value="{{ c.emoji }}"></div>
+    <div style="max-width:160px"><label>名称</label><input name="name" value="{{ c.name }}"></div>
+    <div><label>评分维度（逗号分隔）</label><input name="dims" value="{{ c.dims|join(', ') }}"></div>
+    <div style="flex:0 0 auto"><label>地点数</label><div style="padding:7px 0">{{ counts.get(c.id, 0) }}</div></div>
+    <div style="flex:0 0 auto">
+      <button class="btn brand" style="margin-top:22px">保存</button>
+      <button class="btn danger" style="margin-top:22px" formaction="/admin/categories/{{ c.id }}/delete" formmethod="post" {{ 'disabled' if counts.get(c.id, 0) }} title="{{ '该品类下还有地点' if counts.get(c.id, 0) }}">删除</button>
+    </div>
+  </div>
+  <div class="row" style="margin-top:6px">
+    <div style="max-width:120px"><label>图钉色（留空用板块色）</label><input name="color" value="{{ c.color or '' }}" placeholder="{{ groups_map[c.group].color if c.group in groups_map else '' }}"></div>
+    <div><label>AI 评分补充指引（留空用板块默认）</label><input name="ai_hint" value="{{ c.ai_hint or '' }}" placeholder="{{ groups_map[c.group].ai_hint if c.group in groups_map else '' }}"></div>
   </div>
 </form>
 {% endfor %}
 <h2>新增品类</h2>
-<form method="post" action="/admin/categories" class="card row">
+<form method="post" action="/admin/categories" class="card">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div style="max-width:80px"><label>排序</label><input name="sort" value="{{ cats|length }}"></div>
-  <div style="max-width:80px"><label>图标</label><input name="emoji" value="📍"></div>
-  <div style="max-width:180px"><label>名称</label><input name="name" required></div>
-  <div><label>评分维度（逗号分隔）</label><input name="dims" value="服务, 环境, 性价比"></div>
-  <div style="flex:0 0 auto"><button class="btn brand" style="margin-top:22px">添加</button></div>
+  <div class="row">
+    <div style="max-width:70px"><label>排序</label><input name="sort" value="{{ cats|length }}"></div>
+    <div style="max-width:130px"><label>所属板块</label><select name="group">{% for g in groups %}<option value="{{ g.key }}">{{ g.emoji }} {{ g.name }}</option>{% endfor %}</select></div>
+    <div style="max-width:70px"><label>图标</label><input name="emoji" value="📍"></div>
+    <div style="max-width:160px"><label>名称</label><input name="name" required></div>
+    <div><label>评分维度（留空用板块默认）</label><input name="dims" placeholder="例如：货品品质, 价格优势, 货源稳定, 沟通履约"></div>
+    <div style="flex:0 0 auto"><button class="btn brand" style="margin-top:22px">添加</button></div>
+  </div>
 </form>
 {% endblock %}

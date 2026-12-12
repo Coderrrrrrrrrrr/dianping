@@ -18,6 +18,7 @@ from ..ai.worker import enqueue, wake
 from ..config import get_settings
 from ..db import get_db
 from ..deps import admin_user_from_cookie
+from ..groups import GROUP_ORDER, GROUPS, clean_meta, group_of, group_order_key
 from ..models import (
     AIJob,
     AISettings,
@@ -37,6 +38,7 @@ from ..models import (
 from ..schemas import user_admin
 from ..security import create_admin_session, decode_token, hash_password, random_filename, verify_password
 from ..storage import delete_media
+from ..sync_state import bump_categories, bump_category_data
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -133,6 +135,57 @@ async def logout(request: Request):
 
 # ---------------- dashboard ----------------
 
+def _dir_bytes_and_count(root: Path) -> tuple[int, int]:
+    total = 0
+    count = 0
+    if not root.exists():
+        return 0, 0
+    for p in root.rglob("*"):
+        if p.is_file():
+            count += 1
+            try:
+                total += p.stat().st_size
+            except OSError:
+                pass
+    return total, count
+
+
+def _storage_stats(db) -> dict:
+    s = get_settings()
+    db_file = Path(s.db_path)
+    db_bytes = 0
+    for suffix in ("", "-wal", "-shm"):
+        p = Path(str(db_file) + suffix)
+        if p.exists():
+            try:
+                db_bytes += p.stat().st_size
+            except OSError:
+                pass
+    media_bytes, media_files = _dir_bytes_and_count(Path(s.media_root))
+    apk_bytes, apk_files = _dir_bytes_and_count(Path(s.apk_root))
+    target = db_file.parent if db_file.parent.exists() else Path(".")
+    try:
+        usage = shutil.disk_usage(target)
+        disk_free_gb = round(usage.free / (1024**3), 2)
+        disk_total_gb = round(usage.total / (1024**3), 1)
+        disk_used_pct = round((usage.used / usage.total) * 100, 1) if usage.total else 0.0
+    except OSError:
+        disk_free_gb, disk_total_gb, disk_used_pct = 0.0, 0.0, 0.0
+    return {
+        "disk_free_gb": disk_free_gb,
+        "disk_total_gb": disk_total_gb,
+        "disk_used_pct": disk_used_pct,
+        "disk_low": disk_free_gb < 2.0,
+        "db_kb": round(db_bytes / 1024, 1),
+        "media_mb": round(media_bytes / (1024**2), 2),
+        "media_files": media_files,
+        "apk_mb": round(apk_bytes / (1024**2), 1),
+        "apk_files": apk_files,
+        "photos_rows": (db.query(func.count(ShopPhoto.id)).scalar() or 0) + (db.query(func.count(ReviewPhoto.id)).scalar() or 0),
+        "private_shops": db.query(func.count(Shop.id)).filter(Shop.status == "active", Shop.visibility == "private").scalar() or 0,
+    }
+
+
 @router.get("", response_class=HTMLResponse)
 @router.get("/", response_class=HTMLResponse)
 def dashboard(request: Request, _=Depends(require_admin)):
@@ -146,7 +199,8 @@ def dashboard(request: Request, _=Depends(require_admin)):
     }
     latest = db.query(AppVersion).filter(AppVersion.is_latest.is_(True)).order_by(AppVersion.version_code.desc()).first()
     recent_reviews = db.query(Review).options(joinedload(Review.author), joinedload(Review.shop)).order_by(Review.created_at.desc()).limit(8).all()
-    return _render(request, "dashboard.html", {"counts": counts, "latest": latest, "recent_reviews": recent_reviews})
+    storage = _storage_stats(db)
+    return _render(request, "dashboard.html", {"counts": counts, "latest": latest, "recent_reviews": recent_reviews, "storage": storage})
 
 
 # ---------------- users ----------------
@@ -228,27 +282,46 @@ async def _check(request: Request) -> None:
 # ---------------- shops ----------------
 
 @router.get("/shops", response_class=HTMLResponse)
-def shops_page(request: Request, _=Depends(require_admin), q: str | None = None, status: str | None = None):
+def shops_page(request: Request, _=Depends(require_admin), q: str | None = None, status: str | None = None, group: str | None = None, visibility: str | None = None):
     db = next(get_db())
     query = db.query(Shop).options(joinedload(Shop.category))
     if q:
         like = f"%{q.strip()}%"
-        query = query.filter(or_(Shop.name.like(like), Shop.address.like(like), Shop.district.like(like)))
+        query = query.filter(or_(Shop.name.like(like), Shop.address.like(like), Shop.city.like(like), Shop.district.like(like)))
     if status:
         query = query.filter(Shop.status == status)
+    if visibility in ("public", "private"):
+        query = query.filter(Shop.visibility == visibility)
+    if group and group in GROUPS:
+        cat_ids = [c.id for c in db.query(Category.id).filter(Category.group == group).all()]
+        query = query.filter(Shop.category_id.in_(cat_ids)) if cat_ids else query.filter(Shop.id == -1)
     shops = query.order_by(Shop.updated_at.desc()).all()
-    return _render(request, "shops.html", {"shops": shops, "q": q or "", "status": status or ""})
+    return _render(
+        request,
+        "shops.html",
+        {
+            "shops": shops,
+            "q": q or "",
+            "status": status or "",
+            "group": group or "",
+            "visibility": visibility or "",
+            "groups": [GROUPS[k] for k in GROUP_ORDER],
+            "groups_map": GROUPS,
+        },
+    )
 
 
 @router.get("/shops/{shop_id}", response_class=HTMLResponse)
 def shop_edit_page(request: Request, shop_id: int, _=Depends(require_admin)):
     db = next(get_db())
-    shop = db.get(Shop, shop_id)
+    shop = db.query(Shop).options(joinedload(Shop.category)).filter(Shop.id == shop_id).first()
     if shop is None:
         raise HTTPException(404)
-    cats = db.query(Category).order_by(Category.sort).all()
+    cats = db.query(Category).order_by(Category.sort, Category.id).all()
+    cats.sort(key=lambda c: (group_order_key(c.group), c.sort, c.id))
     others = db.query(Shop).filter(Shop.id != shop_id, Shop.status == "active").order_by(Shop.name).all()
-    return _render(request, "shop_edit.html", {"s": shop, "cats": cats, "others": others})
+    grp = group_of(shop.category)
+    return _render(request, "shop_edit.html", {"s": shop, "cats": cats, "others": others, "grp": grp, "groups_map": GROUPS})
 
 
 @router.post("/shops/{shop_id}")
@@ -259,24 +332,48 @@ async def shop_edit_save(request: Request, shop_id: int, _=Depends(require_admin
     if shop is None:
         raise HTTPException(404)
     f = request._form  # type: ignore[attr-defined]
+    old_cat_id = shop.category_id
     shop.name = str(f.get("name", shop.name)).strip()[:80]
     if f.get("category_id"):
         shop.category_id = int(f.get("category_id"))  # type: ignore[arg-type]
     for k in ("address", "city", "district", "phone", "business_hours", "status"):
         if f.get(k) is not None:
             setattr(shop, k, str(f.get(k)).strip())
+    if f.get("visibility") in ("public", "private"):
+        shop.visibility = str(f.get("visibility"))
     for k in ("lat", "lng"):
         try:
             setattr(shop, k, float(f.get(k) or 0))
         except ValueError:
             pass
+    cat = db.get(Category, shop.category_id)
+    raw_meta = {k[5:]: str(v) for k, v in f.items() if k.startswith("meta:")}
+    if raw_meta:
+        shop.meta = clean_meta(group_of(cat), raw_meta) or None
     if f.get("ai_overridden_score"):
         try:
             shop.ai_score = round(float(f.get("ai_overridden_score")), 1)  # type: ignore[arg-type]
         except ValueError:
             pass
+    bump_category_data(db, shop.category_id)
+    if old_cat_id != shop.category_id:
+        bump_category_data(db, old_cat_id)
     db.commit()
     return redirect(f"/admin/shops/{shop_id}", "已保存")
+
+
+@router.post("/shops/{shop_id}/visibility")
+async def shop_toggle_visibility(request: Request, shop_id: int, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    shop = db.get(Shop, shop_id)
+    if shop is None:
+        raise HTTPException(404)
+    shop.visibility = "public" if (shop.visibility or "public") == "private" else "private"
+    bump_category_data(db, shop.category_id)
+    db.commit()
+    label = "私密（对外仅城市级）" if shop.visibility == "private" else "公开"
+    return redirect("/admin/shops", f"已将「{shop.name}」切换为{label}")
 
 
 @router.post("/shops/{shop_id}/delete")
@@ -286,6 +383,7 @@ async def shop_delete(request: Request, shop_id: int, _=Depends(require_admin)):
     shop = db.get(Shop, shop_id)
     if shop is None:
         raise HTTPException(404)
+    cat_id = shop.category_id
     for p in db.query(ShopPhoto).filter(ShopPhoto.shop_id == shop_id).all():
         delete_media(p.path)
     for r in db.query(ReviewPhoto).join(Review, Review.id == ReviewPhoto.review_id).filter(Review.shop_id == shop_id).all():
@@ -298,8 +396,9 @@ async def shop_delete(request: Request, shop_id: int, _=Depends(require_admin)):
     db.query(Review).filter(Review.shop_id == shop_id).delete()
     db.query(Favorite).filter(Favorite.shop_id == shop_id).delete()
     db.delete(shop)
+    bump_category_data(db, cat_id)
     db.commit()
-    return redirect("/admin/shops", f"已删除店铺「{shop.name}」及其点评")
+    return redirect("/admin/shops", f"已删除地点「{shop.name}」及其点评")
 
 
 @router.post("/shops/{shop_id}/merge")
@@ -323,6 +422,8 @@ async def shop_merge(request: Request, shop_id: int, _=Depends(require_admin)):
         p.shop_id = dst.id
     src.status = "hidden"
     src.merged_into_id = dst.id
+    bump_category_data(db, src.category_id)
+    bump_category_data(db, dst.category_id)
     db.commit()
     recompute_shop(db, dst.id)
     return redirect(f"/admin/shops/{dst.id}", f"已把「{src.name}」合并到「{dst.name}」")
@@ -426,8 +527,13 @@ async def review_delete(request: Request, review_id: int, _=Depends(require_admi
 def categories_page(request: Request, _=Depends(require_admin)):
     db = next(get_db())
     cats = db.query(Category).order_by(Category.sort, Category.id).all()
+    cats.sort(key=lambda c: (group_order_key(c.group), c.sort, c.id))
     counts = dict(db.query(Shop.category_id, func.count(Shop.id)).group_by(Shop.category_id).all())
-    return _render(request, "categories.html", {"cats": cats, "counts": counts})
+    return _render(
+        request,
+        "categories.html",
+        {"cats": cats, "counts": counts, "groups": [GROUPS[k] for k in GROUP_ORDER], "groups_map": GROUPS},
+    )
 
 
 @router.post("/categories")
@@ -439,6 +545,10 @@ async def category_save(request: Request, _=Depends(require_admin)):
     c = db.get(Category, cid) if cid else Category()
     c.name = str(f.get("name", "")).strip()[:30]
     c.emoji = str(f.get("emoji", "📍")).strip()[:8] or "📍"
+    grp_key = str(f.get("group") or c.group or "life").strip()
+    c.group = grp_key if grp_key in GROUPS else "life"
+    c.color = str(f.get("color") or "").strip()[:9]
+    c.ai_hint = str(f.get("ai_hint") or "").strip()[:500]
     c.dims = [d.strip()[:10] for d in str(f.get("dims", "")).replace("，", ",").split(",") if d.strip()]
     try:
         c.sort = int(f.get("sort") or 0)
@@ -447,8 +557,9 @@ async def category_save(request: Request, _=Depends(require_admin)):
     if not c.name:
         return redirect("/admin/categories", "品类名称不能为空", "err")
     if not c.dims:
-        c.dims = ["服务", "环境", "性价比"]
+        c.dims = list(GROUPS[c.group]["dims"])
     db.add(c)
+    bump_categories(db)
     db.commit()
     return redirect("/admin/categories", "已保存品类")
 
@@ -461,8 +572,9 @@ async def category_delete(request: Request, category_id: int, _=Depends(require_
     if c is None:
         raise HTTPException(404)
     if db.query(Shop).filter(Shop.category_id == category_id).count():
-        return redirect("/admin/categories", "这个品类下还有店铺，不能删除", "err")
+        return redirect("/admin/categories", "这个品类下还有地点，不能删除", "err")
     db.delete(c)
+    bump_categories(db)
     db.commit()
     return redirect("/admin/categories", "已删除品类")
 

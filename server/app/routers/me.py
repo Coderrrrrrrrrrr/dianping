@@ -7,6 +7,7 @@ from ..ai.profile import recompute_shop
 from ..deps import CurrentUser, DbSession
 from ..models import Favorite, Notification, ReviewComment, Shop
 from ..schemas import notification, shop_summary
+from ..sync_state import bump_category_data
 
 router = APIRouter(prefix="/api", tags=["me"])
 
@@ -32,6 +33,7 @@ def set_favorite(shop_id: int, body: FavoriteIn, user: CurrentUser, db: DbSessio
         shop.favorite_count = (shop.favorite_count or 0) + 1
     else:
         fav.kind = body.kind
+    bump_category_data(db, shop.category_id)
     db.commit()
     return {"shop_id": shop_id, "favorited": body.kind if body.kind != "none" else None}
 

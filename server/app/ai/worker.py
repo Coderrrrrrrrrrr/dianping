@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from ..config import get_settings
 from ..db import session_scope
+from ..groups import group_of
 from ..models import AIJob, AISettings, Review, Shop
 from .profile import recompute_shop
 from .scoring import score_review
@@ -102,7 +103,10 @@ class AIWorker(threading.Thread):
                 return
             shop = db.get(Shop, review.shop_id)
             ai_settings = db.get(AISettings, 1)
-            dims = list(shop.category.dims or []) if shop and shop.category else []
+            cat = shop.category if shop else None
+            grp = group_of(cat)
+            dims = list(cat.dims or grp["dims"]) if cat else list(grp["dims"])
+            hint = (cat.ai_hint if cat and cat.ai_hint else "") or grp["ai_hint"]
             out = score_review(
                 api_key=s.ai_api_key,
                 base_url=ai_settings.base_url if ai_settings else s.ai_base_url,
@@ -110,11 +114,14 @@ class AIWorker(threading.Thread):
                 temperature=ai_settings.temperature if ai_settings else 0.2,
                 timeout=s.ai_timeout_seconds,
                 rubric=ai_settings.rubric if ai_settings else "",
-                category=shop.category.name if shop and shop.category else "",
+                category=cat.name if cat else "",
                 dims=dims,
                 shop_name=shop.name if shop else "",
                 review_text=review.content,
                 price_per_person=review.price_per_person,
+                group_name=grp["name"],
+                ai_hint=hint,
+                price_label=grp["price_label"],
             )
             review.ai_raw = out["raw"]
             review.ai_model = out["model"]

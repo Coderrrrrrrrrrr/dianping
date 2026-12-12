@@ -30,14 +30,26 @@ def build_prompt(
     shop_name: str,
     review_text: str,
     price_per_person: float | None,
+    group_name: str = "",
+    ai_hint: str = "",
+    price_label: str = "人均",
 ) -> str:
-    return rubric.format(
+    cat_label = f"{group_name} / {category}" if (group_name and category) else (category or group_name or "未分类")
+    text = rubric.format(
         shop_name=shop_name or "（未知）",
-        category=category or "未分类",
+        category=cat_label,
         dimensions="、".join(dims) if dims else "综合",
         price_per_person=f"{price_per_person:g} 元" if price_per_person else "未填写",
         review_text=review_text.strip() or "（无文字，仅图片）",
     )
+    notes: list[str] = []
+    if ai_hint:
+        notes.append(f"品类评分补充指引：{ai_hint.strip()}")
+    if price_label and price_label != "人均":
+        notes.append(f"说明：本品类中的价格字段表示「{price_label}」，若文中提到对应价格请提取到 price_per_person。")
+    if notes:
+        text = text + "\n\n" + "\n".join(notes)
+    return text
 
 
 def _clamp(v, lo=1.0, hi=5.0) -> float | None:
@@ -94,6 +106,9 @@ def score_review(
     shop_name: str,
     review_text: str,
     price_per_person: float | None,
+    group_name: str = "",
+    ai_hint: str = "",
+    price_label: str = "人均",
 ) -> dict:
     from .client import chat_json
 
@@ -104,6 +119,9 @@ def score_review(
         shop_name=shop_name,
         review_text=review_text,
         price_per_person=price_per_person,
+        group_name=group_name,
+        ai_hint=ai_hint,
+        price_label=price_label,
     )
     resp = chat_json(
         base_url=base_url,

@@ -1,18 +1,23 @@
 # 小众点评 · 进度记录
 
-> 最后更新：2026-12-13 00:55（Asia/Shanghai）
-> 续接时先读本文件，再读 `docs/DESIGN.md`（设计；§10 是 v2 规划）和 `docs/OPERATIONS.md`（部署/打包/真机调试）。
+> 最后更新：2026-12-13 01:40（Asia/Shanghai）
+> 续接时先读本文件，再读 `docs/DESIGN.md`（设计；§10 是已确认的 v2 方案）和 `docs/OPERATIONS.md`（部署/打包/真机调试）。
 
-## 下一步（v2：全品类「活地图」）
+## 下一步（断点 2：v1.2.0 客户端 + 服务端部署发版）
 
-1. **第 0 步运维止血已完成（2026-12-13）**：
-   - 服务器历史安装包已按「只留稳定版（`github/main` = `1.1.1(7)`）+ 最新版（`1.1.2(8)`）」修剪完毕（清理 6 个旧包、释放 ~678 MB，`deploy/scripts/prune-apks.py` 可复用）。
-   - 服务器 `xz-backup.service`（及 `deploy/server/setup.sh`）已排除 `data/apks`，实测新备份从 484 MB 降至 **49.9 KB**，服务器可用空间回升至 7.5G。
-2. **等 Administrator 确认 `docs/DESIGN.md` §10.8 的最后 2 个细节**（私密点在他人地图上是否显示城市级 🔒 标记；同意节奏及本地 `release/` 是否同步清理），确认后即可按 `v1.2.0 → v1.3.0 → v1.4.0 → v1.5.0` 开工。
+1. **断点 1（v1.2.0 服务端）已完成并通过 14/14 pytest（2026-12-13 凌晨，未部署上线）**：
+   - 本地 `release/` 也已按双版本规则清理，只留 `1.1.1-7`（稳定版，匹配 `github/main`）与 `1.1.2-8`（最新版），`keystore-backup/` 保留完好。
+   - 新增：`server/app/groups.py`（四大板块定义、场景字段、AI 提示词）、`server/app/migrate.py`（旧 SQLite 自动无损加列+索引）、`server/app/privacy.py`（唯一隐私裁判 + 内置/百度地理编码官方城市中心点缓存）、`server/app/sync_state.py`（单调版本号）。
+   - 升级：`models.py`、`seed.py`、`schemas.py`、`ai/scoring.py`、`ai/worker.py`、`ai/profile.py`、`routers/shops.py`（`/api/groups`、`/api/sync/versions`、`/api/shops/snapshot`、SQL 分页、隐私防试探、地图 v2 城市气泡 + 城市级 🔒 合并标记）、`routers/users.py`、`routers/reviews.py`、`routers/me.py`、管理后台（板块类目编辑、私密标记/一键切换/完整透明查看、概览页磁盘与存储水位监控）。
+   - 测试：`pytest` 14 passed（含 `tests/test_v12.py` 隐私 8 重防线、地图分级、快照 ETag 304、旧库升级迁移、AI 分板块提示词）。
+2. **断点 2 待做**：
+   - 部署 `v1.2.0` 服务端到腾讯云（`deploy/scripts/deploy.ps1`），验证线上健康检查与后台新页面；
+   - 实现 `v1.2.0` Flutter 客户端：四大板块切换首页 + 两级类目选点 + 场景化扩展表单 + 公开/私密开关（溯源默认私密、防泄密提醒）+ 详情页私密模糊态（无坐标隐藏导航、显示城市级 🔒 徽章）+ 写点评页引导语/价格语义自适应 + 收藏文案自适应；
+   - S8 真机验证（公开/私密双账号对照 + AI 打分）→ 构建发布 `1.2.0(9)` → 用 `prune-apks.py` 保持双版本规则 → 推 `dev` 分支。
 
 ## 一句话现状
 
-**v1.1.2(8) 线上稳定**（通用包 `https://xz.justbuy.cloud/apks/8-e81ad2b04f8bcfaf7aaba5d41e38f9cc.apk`，稳定版 `1.1.1(7)` 同步保留）。服务器运维止血已完成，**v2 方案（含客户端优先缓存 + 按类目清空）已定稿写入 `docs/DESIGN.md` §10，待最终确认后开工 v1.2.0。**
+**线上仍是稳定的 `v1.1.2(8)`**（`https://xz.justbuy.cloud/apks/8-e81ad2b04f8bcfaf7aaba5d41e38f9cc.apk`，稳定版 `1.1.1(7)` 同步保留，服务器备份已瘦身至 50 KB）。**断点 1（`v1.2.0` 服务端全部代码与 14/14 测试）已完成提交并备份至 `dev/2026-12-13`，尚未部署上线**，等待进入断点 2。
 
 ## v2 规划要点（详见 DESIGN.md §10）
 

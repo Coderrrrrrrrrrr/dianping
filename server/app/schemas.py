@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from .groups import GROUPS, group_of
 from .models import (
     AppVersion,
     Category,
@@ -13,6 +14,7 @@ from .models import (
     Shop,
     User,
 )
+from .privacy import can_see_full, filter_meta, normalize_city
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -55,45 +57,104 @@ def user_admin(u: User, review_count: int, favorite_count: int) -> dict:
 
 
 def category(c: Category) -> dict:
-    return {"id": c.id, "name": c.name, "emoji": c.emoji, "dims": list(c.dims or []), "sort": c.sort}
+    g = group_of(c)
+    return {
+        "id": c.id,
+        "name": c.name,
+        "emoji": c.emoji,
+        "dims": list(c.dims or g["dims"]),
+        "sort": c.sort,
+        "group": g["key"],
+        "group_name": g["name"],
+        "color": c.color or g["color"],
+        "ai_hint": c.ai_hint or "",
+        "default_visibility": g["default_visibility"],
+        "price_label": g["price_label"],
+        "favorite_labels": g["favorite_labels"],
+    }
 
 
-def shop_summary(s: Shop, distance_m: float | None = None) -> dict:
+def group_def(group_key: str, cats: list[Category]) -> dict:
+    g = GROUPS[group_key]
+    return {
+        "key": g["key"],
+        "name": g["name"],
+        "emoji": g["emoji"],
+        "color": g["color"],
+        "dims": list(g["dims"]),
+        "price_label": g["price_label"],
+        "price_hint": g["price_hint"],
+        "favorite_labels": list(g["favorite_labels"]),
+        "default_visibility": g["default_visibility"],
+        "review_hint": g["review_hint"],
+        "fields": g["fields"],
+        "categories": [category(c) for c in cats],
+    }
+
+
+def shop_summary(s: Shop, distance_m: float | None = None, *, viewer_id: int | None = None) -> dict:
+    full = can_see_full(s, viewer_id)
     cover = s.photos[0].path if s.photos else None
     cover_thumb = s.photos[0].thumb if s.photos else None
+    g = group_of(s.category)
+    cat_obj = None
+    if s.category:
+        cat_obj = {
+            "id": s.category.id,
+            "name": s.category.name,
+            "emoji": s.category.emoji,
+            "group": g["key"],
+            "color": s.category.color or g["color"],
+        }
+    city_label = normalize_city(s.city) or s.city or ""
     return {
         "id": s.id,
         "name": s.name,
         "cover": cover,
         "cover_thumb": cover_thumb,
-        "category": {"id": s.category.id, "name": s.category.name, "emoji": s.category.emoji} if s.category else None,
-        "address": s.address,
-        "city": s.city,
-        "district": s.district,
-        "lat": s.lat,
-        "lng": s.lng,
+        "category": cat_obj,
+        "group": g["key"],
+        "visibility": s.visibility or "public",
+        "is_fuzzed": not full,
+        "address": s.address if full else (city_label or "仅公开到城市"),
+        "city": city_label,
+        "district": s.district if full else "",
+        "lat": s.lat if full else None,
+        "lng": s.lng if full else None,
+        "meta": filter_meta(s, full),
         "ai_score": s.ai_score,
         "ai_dims": s.ai_dims or {},
         "tags": list(s.profile_tags or [])[:5],
         "review_count": s.review_count,
         "favorite_count": s.favorite_count,
-        "distance_m": round(distance_m) if distance_m is not None else None,
+        "distance_m": (round(distance_m) if distance_m is not None else None) if full else None,
+        "updated_at": _iso(s.updated_at),
     }
 
 
-def shop_detail(s: Shop, favorite: Favorite | None, my_review_id: int | None, viewer_is_admin: bool, ai_pending: int = 0) -> dict:
-    d = shop_summary(s)
+def shop_detail(
+    s: Shop,
+    favorite: Favorite | None,
+    my_review_id: int | None,
+    viewer_is_admin: bool,
+    ai_pending: int = 0,
+    *,
+    viewer_id: int | None = None,
+) -> dict:
+    full = can_see_full(s, viewer_id)
+    d = shop_summary(s, viewer_id=viewer_id)
     d.update(
         {
-            "phone": s.phone,
-            "business_hours": s.business_hours,
+            "phone": s.phone if full else "",
+            "business_hours": s.business_hours if full else "",
             "photos": [{"path": p.path, "thumb": p.thumb} for p in s.photos],
             "favorited": favorite.kind if favorite else None,
             "my_review_id": my_review_id,
             "created_at": _iso(s.created_at),
             "created_by": s.created_by,
+            "can_edit": (viewer_id is not None and s.created_by == viewer_id) or viewer_is_admin,
             "status": s.status if viewer_is_admin else "active",
-            "baidu_uid": s.baidu_uid,
+            "baidu_uid": s.baidu_uid if full else None,
             "all_tags": list(s.profile_tags or []),
             "ai_pending": ai_pending,
         }

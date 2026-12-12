@@ -5,19 +5,31 @@
 <h1>概览</h1>
 <div class="grid">
   <div class="stat"><div class="n">{{ counts.users }}</div><div class="l">用户</div></div>
-  <div class="stat"><div class="n">{{ counts.shops }}</div><div class="l">店铺</div></div>
+  <div class="stat"><div class="n">{{ counts.shops }}</div><div class="l">地点（含 {{ storage.private_shops }} 私密）</div></div>
   <div class="stat"><div class="n">{{ counts.reviews }}</div><div class="l">点评</div></div>
   <div class="stat"><div class="n">{{ counts.pending_jobs }}</div><div class="l">AI 排队中</div></div>
   <div class="stat"><div class="n" style="{{ 'color:var(--err)' if counts.failed_jobs }}">{{ counts.failed_jobs }}</div><div class="l">AI 失败任务</div></div>
   <div class="stat"><div class="n">{{ latest.version_name if latest else '—' }}</div><div class="l">最新 App 版本</div></div>
 </div>
+
+<h2>存储与磁盘水位</h2>
+<div class="grid">
+  <div class="stat">
+    <div class="n" style="{{ 'color:var(--err)' if storage.disk_low }}">{{ storage.disk_free_gb }} GB</div>
+    <div class="l">磁盘剩余（共 {{ storage.disk_total_gb }} GB，已用 {{ storage.disk_used_pct }}%{{ ' · 水位偏低！' if storage.disk_low else '' }}）</div>
+  </div>
+  <div class="stat"><div class="n">{{ storage.db_kb }} KB</div><div class="l">数据库（SQLite + WAL）</div></div>
+  <div class="stat"><div class="n">{{ storage.media_mb }} MB</div><div class="l">图片存储（{{ storage.media_files }} 个文件 / {{ storage.photos_rows }} 条记录）</div></div>
+  <div class="stat"><div class="n">{{ storage.apk_mb }} MB</div><div class="l">安装包（{{ storage.apk_files }} 个版本）</div></div>
+</div>
+
 <h2>最新点评</h2>
 <table>
-  <tr><th>#</th><th>店铺</th><th>作者</th><th>内容</th><th>AI 分</th><th>状态</th><th>时间</th></tr>
+  <tr><th>#</th><th>地点</th><th>作者</th><th>内容</th><th>AI 分</th><th>状态</th><th>时间</th></tr>
   {% for r in recent_reviews %}
   <tr>
     <td><a href="/admin/reviews/{{ r.id }}">{{ r.id }}</a></td>
-    <td>{{ r.shop.name if r.shop else '—' }}</td>
+    <td>{{ r.shop.name if r.shop else '—' }}{% if r.shop and r.shop.visibility=='private' %} <span class="badge warn">🔒私密</span>{% endif %}</td>
     <td>{{ r.author.nickname if r.author else '—' }}</td>
     <td>{{ r.content[:60] }}{% if r.content|length > 60 %}…{% endif %}</td>
     <td class="score">{{ r.ai_score if r.ai_score is not none else '—' }}</td>

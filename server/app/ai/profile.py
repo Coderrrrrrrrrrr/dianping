@@ -7,6 +7,8 @@ from collections import Counter
 from sqlalchemy.orm import Session
 
 from ..models import Review, Shop
+from ..privacy import can_see_full
+from ..sync_state import bump_category_data
 
 
 def recompute_shop(db: Session, shop_id: int) -> Shop | None:
@@ -32,6 +34,7 @@ def recompute_shop(db: Session, shop_id: int) -> Shop | None:
         shop.ai_score = None
         shop.ai_dims = None
         shop.profile_tags = []
+    bump_category_data(db, shop.category_id)
     db.commit()
     return shop
 
@@ -48,25 +51,34 @@ def haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     return 2 * r * math.asin(math.sqrt(a))
 
 
-def similar_shops(db: Session, shop: Shop, limit: int = 5, radius_m: float = 3000.0) -> list[dict]:
-    """Same-area, similar-taste shops. Each item: {shop, score, shared_tags, distance_m}."""
+def similar_shops(db: Session, shop: Shop, limit: int = 5, radius_m: float = 3000.0, *, viewer_id: int | None = None) -> list[dict]:
+    """Same-area, similar-taste places. Private places of others never use real coordinates for distance."""
     q = db.query(Shop).filter(Shop.id != shop.id, Shop.status == "active", Shop.merged_into_id.is_(None))
     if shop.city:
         q = q.filter(Shop.city == shop.city)
     candidates = q.all()
-    if shop.lat and shop.lng:
-        candidates = [
-            c for c in candidates if not (c.lat and c.lng) or haversine_m(shop.lat, shop.lng, c.lat, c.lng) <= radius_m
-        ]
+    src_full = can_see_full(shop, viewer_id)
+    if src_full and shop.lat and shop.lng:
+        filtered = []
+        for c in candidates:
+            c_full = can_see_full(c, viewer_id)
+            if not c_full:
+                # Never filter private places by exact radius from another place (prevents triangulation)
+                filtered.append(c)
+            elif not (c.lat and c.lng) or haversine_m(shop.lat, shop.lng, c.lat, c.lng) <= radius_m:
+                filtered.append(c)
+        candidates = filtered
     tags_a = set(shop.profile_tags or [])
     items = []
     for c in candidates:
-        dist = haversine_m(shop.lat, shop.lng, c.lat, c.lng) if (shop.lat and shop.lng and c.lat and c.lng) else 0.0
+        c_full = can_see_full(c, viewer_id)
+        dist = haversine_m(shop.lat, shop.lng, c.lat, c.lng) if (src_full and c_full and shop.lat and shop.lng and c.lat and c.lng) else None
         tags_b = set(c.profile_tags or [])
         shared = tags_a & tags_b
         jaccard = len(shared) / len(tags_a | tags_b) if (tags_a | tags_b) else 0.0
-        score = jaccard * 0.7 + ((c.ai_score or 0) / 5.0) * 0.3 + (0.1 if c.category_id == shop.category_id else 0.0) - (dist / radius_m) * 0.05
-        items.append({"shop": c, "score": round(score, 4), "shared_tags": sorted(shared), "distance_m": round(dist)})
+        dist_penalty = (dist / radius_m) * 0.05 if dist is not None else 0.0
+        score = jaccard * 0.7 + ((c.ai_score or 0) / 5.0) * 0.3 + (0.1 if c.category_id == shop.category_id else 0.0) - dist_penalty
+        items.append({"shop": c, "score": round(score, 4), "shared_tags": sorted(shared), "distance_m": round(dist) if dist is not None else None})
     items.sort(key=lambda x: x["score"], reverse=True)
     result = [i for i in items if i["shared_tags"]][:limit]
     if len(result) < min(3, limit):

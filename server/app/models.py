@@ -41,6 +41,10 @@ class Category(Base):
     emoji: Mapped[str] = mapped_column(String(8), default="📍")
     sort: Mapped[int] = mapped_column(Integer, default=0)
     dims: Mapped[list] = mapped_column(JSON, default=list)  # scoring dimension names
+    # board this category belongs to (see groups.py); "" means "use the board's own value"
+    group: Mapped[str] = mapped_column(String(20), default="life", index=True)
+    color: Mapped[str] = mapped_column(String(9), default="")
+    ai_hint: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     shops: Mapped[list["Shop"]] = relationship(back_populates="category")
@@ -60,6 +64,11 @@ class Shop(Base):
     baidu_uid: Mapped[Optional[str]] = mapped_column(String(64), unique=True, nullable=True)
     phone: Mapped[str] = mapped_column(String(40), default="")
     business_hours: Mapped[str] = mapped_column(String(80), default="")
+    # public: everyone sees address and coordinates; private: only the user who added it does,
+    # everyone else gets a city-level fuzzed copy (see privacy.py)
+    visibility: Mapped[str] = mapped_column(String(10), default="public", index=True)  # public | private
+    # board-specific fields declared in groups.py (e.g. source: products / stage / contact_wechat)
+    meta: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     # AI aggregate (recomputed whenever a review's score changes)
     ai_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     ai_dims: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
@@ -197,6 +206,34 @@ class AIJob(Base):
     next_run_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+
+class CityCenter(Base):
+    """BD-09 centre of a city, used for map bubbles and for fuzzed private places.
+
+    Never derived from private places: either built-in official coords or Baidu geocoding.
+    """
+
+    __tablename__ = "city_centers"
+
+    city: Mapped[str] = mapped_column(String(40), primary_key=True)
+    lat: Mapped[float] = mapped_column(Float)
+    lng: Mapped[float] = mapped_column(Float)
+    source: Mapped[str] = mapped_column(String(20), default="geocode")  # builtin | geocode
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+
+class SyncVersion(Base):
+    """Monotonic revision counters so clients can check /api/sync/versions in ~200 bytes.
+
+    Scopes: 'categories', 'group:<key>', 'cat:<id>'.
+    """
+
+    __tablename__ = "sync_versions"
+
+    scope: Mapped[str] = mapped_column(String(40), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
 
 

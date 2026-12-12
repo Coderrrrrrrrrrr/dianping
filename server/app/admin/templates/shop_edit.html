@@ -1,38 +1,57 @@
 {% extends "base.html" %}
 {% set section='shops' %}
-{% block title %}店铺 #{{ s.id }}{% endblock %}
+{% block title %}地点 #{{ s.id }}{% endblock %}
 {% block content %}
-<h1><a href="/admin/shops">店铺</a> / {{ s.name }}</h1>
+<h1><a href="/admin/shops">地点</a> / {{ s.name }} {% if s.visibility=='private' %}<span class="badge warn">🔒 私密</span>{% endif %}</h1>
 <div class="card">
   <form method="post" action="/admin/shops/{{ s.id }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="row">
-      <div><label>店名</label><input name="name" value="{{ s.name }}"></div>
-      <div><label>品类</label><select name="category_id">{% for c in cats %}<option value="{{ c.id }}" {{ 'selected' if c.id==s.category_id }}>{{ c.emoji }} {{ c.name }}（{{ c.dims|join('、') }}）</option>{% endfor %}</select></div>
-      <div style="max-width:140px"><label>状态</label><select name="status"><option value="active" {{ 'selected' if s.status=='active' }}>正常</option><option value="hidden" {{ 'selected' if s.status=='hidden' }}>隐藏</option></select></div>
+      <div><label>名称</label><input name="name" value="{{ s.name }}"></div>
+      <div><label>板块 / 类目</label><select name="category_id">{% for c in cats %}{% set cg = groups_map.get(c.group, groups_map['life']) %}<option value="{{ c.id }}" {{ 'selected' if c.id==s.category_id }}>[{{ cg.name }}] {{ c.emoji }} {{ c.name }}（{{ c.dims|join('、') }}）</option>{% endfor %}</select></div>
+      <div style="max-width:150px"><label>可见性</label><select name="visibility"><option value="public" {{ 'selected' if s.visibility!='private' }}>公开</option><option value="private" {{ 'selected' if s.visibility=='private' }}>🔒 私密（仅发布者可见精确位置）</option></select></div>
+      <div style="max-width:120px"><label>状态</label><select name="status"><option value="active" {{ 'selected' if s.status=='active' }}>正常</option><option value="hidden" {{ 'selected' if s.status=='hidden' }}>隐藏</option></select></div>
     </div>
-    <label>地址</label><input name="address" value="{{ s.address }}">
+    <label>详细地址（私密时仅后台与发布者可见）</label><input name="address" value="{{ s.address }}">
     <div class="row">
-      <div><label>城市</label><input name="city" value="{{ s.city }}"></div>
+      <div><label>城市（私密对外展示到这一级）</label><input name="city" value="{{ s.city }}"></div>
       <div><label>区县</label><input name="district" value="{{ s.district }}"></div>
       <div><label>纬度 lat（百度坐标）</label><input name="lat" value="{{ s.lat }}"></div>
-      <div><label>经度 lng</label><input name="lng" value="{{ s.lng }}"></div>
+      <div><label>经度 lng（百度坐标）</label><input name="lng" value="{{ s.lng }}"></div>
     </div>
     <div class="row">
       <div><label>电话</label><input name="phone" value="{{ s.phone }}"></div>
       <div><label>营业时间</label><input name="business_hours" value="{{ s.business_hours }}"></div>
     </div>
+    {% if grp.fields %}
+    <h3>{{ grp.emoji }} {{ grp.name }}板块专属字段</h3>
+    <div class="row">
+      {% for f in grp.fields %}
+      <div style="min-width:220px">
+        <label>{{ f.label }}{% if f.sensitive %} <span class="badge warn">私密隐藏</span>{% endif %}</label>
+        {% if f.type == 'choice' %}
+        <select name="meta:{{ f.key }}">
+          <option value="">（未选）</option>
+          {% for opt in f.options %}<option value="{{ opt }}" {{ 'selected' if (s.meta or {}).get(f.key)==opt }}>{{ opt }}</option>{% endfor %}
+        </select>
+        {% else %}
+        <input name="meta:{{ f.key }}" value="{{ (s.meta or {}).get(f.key, '') }}" placeholder="{{ f.placeholder or '' }}">
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
     <p class="muted">AI 总分 {{ s.ai_score or '—' }} · 维度 {{ s.ai_dims or '—' }} · 标签 {{ s.profile_tags or '—' }}（随点评自动更新）</p>
     <p><button class="btn brand">保存</button> <a class="btn" href="/admin/shops">返回</a></p>
   </form>
 </div>
 
 <div class="card">
-  <h2 style="margin-top:0">合并重复店铺</h2>
-  <p class="muted">把这家店的点评、收藏、照片全部转移到另一家店，然后隐藏这家店。</p>
+  <h2 style="margin-top:0">合并重复地点</h2>
+  <p class="muted">把这个地点的点评、收藏、照片全部转移到另一个地点，然后隐藏当前地点。</p>
   <form method="post" action="/admin/shops/{{ s.id }}/merge" data-confirm="确定合并？此操作不可撤销。">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div class="row"><select name="target_id">{% for o in others %}<option value="{{ o.id }}">#{{ o.id }} {{ o.name }}（{{ o.district }}）</option>{% endfor %}</select><button class="btn">合并到所选店铺</button></div>
+    <div class="row"><select name="target_id">{% for o in others %}<option value="{{ o.id }}">#{{ o.id }} {{ o.name }}（{{ o.city }} {{ o.district }}）</option>{% endfor %}</select><button class="btn">合并到所选地点</button></div>
   </form>
 </div>
 {% endblock %}

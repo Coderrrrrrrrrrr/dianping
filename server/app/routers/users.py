@@ -62,4 +62,4 @@ def my_favorites(user: CurrentUser, db: DbSession, kind: str = "want", page: int
     )
     total = q.count()
     rows = q.order_by(Favorite.created_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
-    return paginate([shop_summary(s) for _, s in rows], page, page_size, total)
+    return paginate([shop_summary(s, viewer_id=user.id) for _, s in rows], page, page_size, total)
