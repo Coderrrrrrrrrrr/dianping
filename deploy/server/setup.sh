@@ -171,7 +171,7 @@ Description=XiaoZhong backup (db + media + env)
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash -c 'cd /opt/xiaozhong && tar -czf /var/backups/xiaozhong/xz-\$(date +\\%Y\\%m\\%d-\\%H\\%M).tgz data .env && find /var/backups/xiaozhong -name "xz-*.tgz" -mtime +14 -delete'
+ExecStart=/bin/bash -c 'cd /opt/xiaozhong && tar --exclude=data/apks -czf /var/backups/xiaozhong/xz-\$(date +%%Y%%m%%d-%%H%%M).tgz data .env && find /var/backups/xiaozhong -name "xz-*.tgz" -mtime +14 -delete'
 EOF
 cat > /etc/systemd/system/xz-backup.timer <<EOF
 [Unit]
