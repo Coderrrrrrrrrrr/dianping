@@ -33,6 +33,7 @@
 
 ## 速查
 
+- **GitHub 备份**：`git push github HEAD:dev/<日期>`（走 Clash 代理：`git -c http.proxy=http://127.0.0.1:7890 push …`，鉴权头用 `deploy/.secret/github-token.txt`，不要把令牌写进 URL）。**未经 Administrator 同意不得推送/覆盖 main**（pre-push 钩子会拒绝）。
 - 发版：改 `app/pubspec.yaml` 版本 → `deploy/scripts/build-apk.ps1 -Universal` → `deploy/scripts/publish-apk.ps1 -Apk release\xiaozhong-x.y.z-N-universal.apk -VersionName x.y.z -VersionCode N -Notes "..."`。
 - 真机 Wi-Fi adb：插线后 `adb -s 98899a32564d445548 tcpip 5555`，再 `adb connect 192.168.2.106:5555`；输入中文先 `ime set com.android.adbkeyboard/.AdbIME`，用 `am broadcast -a ADB_INPUT_TEXT --es msg "文字"`（链接里的 `&` 要写成 `\&`）；熄屏会黑屏截图，`settings put system screen_off_timeout 600000`，用完改回 120000；定位需 `settings put secure location_enabled 1` 并 `pm grant … ACCESS_FINE_LOCATION`。
 - 百度地图点击用 `input swipe x y x y 80`，`input tap` 不识别。
