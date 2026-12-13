@@ -3,6 +3,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import joinedload
 
+from ..achievements import award_first_review, revoke_review
 from ..ai.profile import recompute_shop
 from ..ai.worker import enqueue
 from ..deps import CurrentUser, DbSession, OptionalUser
@@ -97,12 +98,16 @@ def create_review(shop_id: int, body: ReviewIn, user: CurrentUser, db: DbSession
     db.add(r)
     db.commit()
     db.refresh(r)
+    # achievements: the first review of a place is worth points to its author
+    award = award_first_review(db, r)
     shop.review_count = (shop.review_count or 0) + 1
     bump_category_data(db, shop.category_id)
     enqueue(db, "score_review", r.id)
     db.commit()
     db.refresh(r)
-    return review(r, user.id, False)
+    out = review(r, user.id, False)
+    out["points"] = award
+    return out
 
 
 @router.put("/reviews/{review_id}")
@@ -132,6 +137,7 @@ def delete_review(review_id: int, user: CurrentUser, db: DbSession):
     for p in r.photos:
         delete_media(p.path)
     db.query(Notification).filter(Notification.review_id == r.id).delete()
+    revoke_review(db, r.id, "点评已删除")  # achievements: take back a first-review award
     db.commit()
     recompute_shop(db, shop_id)
 

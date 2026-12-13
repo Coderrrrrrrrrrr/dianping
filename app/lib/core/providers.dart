@@ -121,8 +121,9 @@ class ApiService {
     return (r.data as List).map((e) => Shop.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  /// Returns (shop, existing) — the server answers with the existing shop when the Baidu POI was already added.
-  Future<(Shop, bool)> createShop({
+  /// Returns (shop, existing, pointsEarned) — the server answers with the existing shop when the Baidu POI
+  /// was already added (then nothing is earned); a new place reports the points it just awarded.
+  Future<(Shop, bool, PointsAward?)> createShop({
     required String name,
     required int categoryId,
     String address = '',
@@ -151,7 +152,7 @@ class ApiService {
       if (meta != null) 'meta': meta,
     });
     final j = r.data as Map<String, dynamic>;
-    return (Shop.fromJson(j['shop'] as Map<String, dynamic>), j['existing'] == true);
+    return (Shop.fromJson(j['shop'] as Map<String, dynamic>), j['existing'] == true, PointsAward.fromJson(j['points']));
   }
 
   Future<void> updateShop(
@@ -251,6 +252,12 @@ class ApiService {
     });
     return Paged.fromJson(r.data as Map<String, dynamic>, (j) => Shop.fromJson(j));
   }
+
+  // ---- achievements ----
+  Future<AchievementSummary> myAchievements() async => AchievementSummary.fromJson((await _dio.get('/api/me/achievements')).data as Map<String, dynamic>);
+
+  Future<Leaderboard> leaderboard({int limit = 20}) async =>
+      Leaderboard.fromJson((await _dio.get('/api/achievements/leaderboard', queryParameters: {'limit': limit})).data as Map<String, dynamic>);
 
   // ---- notifications ----
   Future<Map<String, dynamic>> notifications() async => (await _dio.get('/api/notifications')).data as Map<String, dynamic>;
@@ -369,6 +376,28 @@ final notificationsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((
   if (!ref.watch(authControllerProvider).isLoggedIn) return _emptyNotifications();
   return ref.watch(apiServiceProvider).notifications();
 });
+
+// ---- achievements (auth-scoped: an empty summary while logged out, never an anonymous request) ----
+final achievementsProvider = FutureProvider.autoDispose<AchievementSummary>((ref) async {
+  if (!ref.watch(authControllerProvider).isLoggedIn) return AchievementSummary.empty;
+  return ref.watch(apiServiceProvider).myAchievements();
+});
+final leaderboardProvider = FutureProvider.autoDispose<Leaderboard>((ref) async {
+  if (!ref.watch(authControllerProvider).isLoggedIn) return Leaderboard.empty;
+  return ref.watch(apiServiceProvider).leaderboard();
+});
+
+/// Call after anything that can change points or titles: refreshes the achievements and the cached profile.
+Future<void> refreshAchievements(WidgetRef ref) async {
+  ref.invalidate(achievementsProvider);
+  ref.invalidate(leaderboardProvider);
+  ref.invalidate(notificationsProvider);
+  try {
+    await ref.read(authControllerProvider.notifier).refreshProfile();
+  } catch (_) {
+    // the profile cache is refreshed on the next launch anyway
+  }
+}
 
 final authUserIdProvider = Provider<int?>((ref) => ref.watch(authControllerProvider.select((s) => s.user?.id)));
 

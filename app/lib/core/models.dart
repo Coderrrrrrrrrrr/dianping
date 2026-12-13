@@ -12,6 +12,11 @@ class User {
   final String? wechat;
   final bool isAdmin;
   final int reviewCount;
+  // achievements (server: achievements.py); title is the highest one the user holds, "" when none
+  final int points;
+  final String title;
+  final int tier;
+  final String titleGroup;
 
   const User({
     required this.id,
@@ -25,6 +30,10 @@ class User {
     this.wechat,
     this.isAdmin = false,
     this.reviewCount = 0,
+    this.points = 0,
+    this.title = '',
+    this.tier = -1,
+    this.titleGroup = '',
   });
 
   factory User.fromJson(Map<String, dynamic> j) => User(
@@ -39,6 +48,10 @@ class User {
         wechat: j['wechat'] as String?,
         isAdmin: (j['is_admin'] as bool?) ?? false,
         reviewCount: (j['review_count'] as int?) ?? 0,
+        points: (j['points'] as num?)?.toInt() ?? 0,
+        title: (j['title'] as String?) ?? '',
+        tier: (j['tier'] as num?)?.toInt() ?? -1,
+        titleGroup: (j['title_group'] as String?) ?? '',
       );
 
   Map<String, dynamic> toJson() => {
@@ -53,7 +66,196 @@ class User {
         'wechat': wechat,
         'is_admin': isAdmin,
         'review_count': reviewCount,
+        'points': points,
+        'title': title,
+        'tier': tier,
+        'title_group': titleGroup,
       };
+}
+
+/// What a single action just earned (create place / first review). Empty when nothing was awarded.
+class PointsAward {
+  final int granted;
+  final int total;
+  final List<Map<String, dynamic>> events; // {delta, reason, text, note}
+  final List<String> newTitles;
+  final List<Map<String, dynamic>> newBadges; // {key, name, emoji, note}
+
+  const PointsAward({this.granted = 0, this.total = 0, this.events = const [], this.newTitles = const [], this.newBadges = const []});
+
+  bool get isEmpty => granted == 0 && newTitles.isEmpty && newBadges.isEmpty;
+
+  factory PointsAward.fromJson(Object? j) {
+    if (j is! Map) return const PointsAward();
+    List<Map<String, dynamic>> list(Object? v) => ((v as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    return PointsAward(
+      granted: (j['granted'] as num?)?.toInt() ?? 0,
+      total: (j['total'] as num?)?.toInt() ?? 0,
+      events: list(j['events']),
+      newTitles: ((j['new_titles'] as List?) ?? const []).map((e) => e.toString()).toList(),
+      newBadges: list(j['new_badges']),
+    );
+  }
+
+  PointsAward copyWith({int? granted, int? total, List<Map<String, dynamic>>? events}) => PointsAward(
+        granted: granted ?? this.granted,
+        total: total ?? this.total,
+        events: events ?? this.events,
+        newTitles: newTitles,
+        newBadges: newBadges,
+      );
+}
+
+/// Points and titles of one board (吃喝 / 玩乐 / 溯源 / 实用).
+class BoardProgress {
+  final String key;
+  final String name;
+  final String emoji;
+  final String color;
+  final int points;
+  final int places;
+  final String title;
+  final int tier;
+  final String? nextTitle;
+  final int? nextAt;
+  final int need;
+
+  const BoardProgress({
+    required this.key,
+    required this.name,
+    this.emoji = '',
+    this.color = '',
+    this.points = 0,
+    this.places = 0,
+    this.title = '',
+    this.tier = -1,
+    this.nextTitle,
+    this.nextAt,
+    this.need = 0,
+  });
+
+  bool get maxed => nextTitle == null && points > 0;
+
+  factory BoardProgress.fromJson(String key, Map<String, dynamic> j) => BoardProgress(
+        key: key,
+        name: (j['name'] ?? key).toString(),
+        emoji: (j['emoji'] ?? '').toString(),
+        color: (j['color'] ?? '').toString(),
+        points: (j['points'] as num?)?.toInt() ?? 0,
+        places: (j['places'] as num?)?.toInt() ?? 0,
+        title: (j['title'] ?? '').toString(),
+        tier: (j['tier'] as num?)?.toInt() ?? -1,
+        nextTitle: j['next_title'] as String?,
+        nextAt: (j['next_at'] as num?)?.toInt(),
+        need: (j['need'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class BadgeDef {
+  final String key;
+  final String name;
+  final String desc;
+  final String emoji;
+  final bool earned;
+  final String note;
+  final String? at;
+  const BadgeDef({required this.key, required this.name, required this.desc, required this.emoji, required this.earned, this.note = '', this.at});
+
+  factory BadgeDef.fromJson(Map<String, dynamic> j) => BadgeDef(
+        key: (j['key'] ?? '').toString(),
+        name: (j['name'] ?? '').toString(),
+        desc: (j['desc'] ?? '').toString(),
+        emoji: (j['emoji'] ?? '🏅').toString(),
+        earned: j['earned'] == true,
+        note: (j['note'] ?? '').toString(),
+        at: j['at'] as String?,
+      );
+}
+
+class PointEventInfo {
+  final int id;
+  final int delta;
+  final String reason;
+  final String text;
+  final String group;
+  final String note;
+  final String shopName;
+  final String createdAt;
+  const PointEventInfo({required this.id, required this.delta, required this.reason, required this.text, this.group = '', this.note = '', this.shopName = '', this.createdAt = ''});
+
+  factory PointEventInfo.fromJson(Map<String, dynamic> j) => PointEventInfo(
+        id: (j['id'] as num?)?.toInt() ?? 0,
+        delta: (j['delta'] as num?)?.toInt() ?? 0,
+        reason: (j['reason'] ?? '').toString(),
+        text: (j['text'] ?? '').toString(),
+        group: (j['group'] ?? '').toString(),
+        note: (j['note'] ?? '').toString(),
+        shopName: (j['shop_name'] ?? '').toString(),
+        createdAt: (j['created_at'] ?? '').toString(),
+      );
+}
+
+class AchievementSummary {
+  final int points;
+  final String title;
+  final int tier;
+  final String titleGroup;
+  final int? rank;
+  final Map<String, BoardProgress> boards;
+  final List<BadgeDef> badges;
+  final Map<String, dynamic> rules;
+  final List<PointEventInfo> recent;
+
+  const AchievementSummary({this.points = 0, this.title = '', this.tier = -1, this.titleGroup = '', this.rank, this.boards = const {}, this.badges = const [], this.rules = const {}, this.recent = const []});
+
+  static const empty = AchievementSummary();
+
+  /// Scoring lines: [{reason, delta, text}] from the server rules.
+  List<Map<String, dynamic>> get pointRules => ((rules['points'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+
+  factory AchievementSummary.fromJson(Map<String, dynamic> j) => AchievementSummary(
+        points: (j['points'] as num?)?.toInt() ?? 0,
+        title: (j['title'] ?? '').toString(),
+        tier: (j['tier'] as num?)?.toInt() ?? -1,
+        titleGroup: (j['title_group'] ?? '').toString(),
+        rank: (j['rank'] as num?)?.toInt(),
+        boards: {
+          for (final e in ((j['boards'] as Map?) ?? const {}).entries) e.key.toString(): BoardProgress.fromJson(e.key.toString(), e.value as Map<String, dynamic>),
+        },
+        badges: ((j['badges'] as List?) ?? const []).map((e) => BadgeDef.fromJson(e as Map<String, dynamic>)).toList(),
+        rules: Map<String, dynamic>.from((j['rules'] as Map?) ?? const {}),
+        recent: ((j['recent'] as List?) ?? const []).map((e) => PointEventInfo.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+}
+
+class LeaderEntry {
+  final int rank;
+  final User user;
+  final int places;
+  final bool isMe;
+  const LeaderEntry({required this.rank, required this.user, this.places = 0, this.isMe = false});
+
+  factory LeaderEntry.fromJson(Map<String, dynamic> j) => LeaderEntry(rank: (j['rank'] as num?)?.toInt() ?? 0, user: User.fromJson(j), places: (j['places'] as num?)?.toInt() ?? 0, isMe: j['is_me'] == true);
+}
+
+class Leaderboard {
+  final List<LeaderEntry> items;
+  final int totalPlayers;
+  final User me;
+  final int myPlaces;
+  final int? myRank;
+  const Leaderboard({this.items = const [], this.totalPlayers = 0, required this.me, this.myPlaces = 0, this.myRank});
+
+  static const _noone = User(id: 0, nickname: '');
+  static const empty = Leaderboard(me: _noone);
+
+  factory Leaderboard.fromJson(Map<String, dynamic> j) => Leaderboard(
+        items: ((j['items'] as List?) ?? const []).map((e) => LeaderEntry.fromJson(e as Map<String, dynamic>)).toList(),
+        totalPlayers: (j['total_players'] as num?)?.toInt() ?? 0,
+        me: j['me'] == null ? _noone : User.fromJson(j['me'] as Map<String, dynamic>),
+        myPlaces: ((j['me'] as Map?)?['places'] as num?)?.toInt() ?? 0,
+        myRank: ((j['me'] as Map?)?['rank'] as num?)?.toInt(),
+      );
 }
 
 class GroupField {
@@ -399,6 +601,7 @@ class Review {
   final bool liked;
   final bool canEdit;
   final String createdAt;
+  final PointsAward? pointsAward; // create response only: what writing this (first) review just earned
 
   const Review({
     required this.id,
@@ -419,6 +622,7 @@ class Review {
     this.liked = false,
     this.canEdit = false,
     this.createdAt = '',
+    this.pointsAward,
   });
 
   factory Review.fromJson(Map<String, dynamic> j) => Review(
@@ -442,6 +646,7 @@ class Review {
         liked: (j['liked'] as bool?) ?? false,
         canEdit: (j['can_edit'] as bool?) ?? false,
         createdAt: (j['created_at'] as String?) ?? '',
+        pointsAward: j['points'] == null ? null : PointsAward.fromJson(j['points']),
       );
 
   Review copyWith({String? aiStatus, double? aiScore, Map<String, dynamic>? aiDims, List<String>? aiTags, int? likeCount, bool? liked, int? commentCount, String? content}) =>
@@ -464,6 +669,7 @@ class Review {
         liked: liked ?? this.liked,
         canEdit: canEdit,
         createdAt: createdAt,
+        pointsAward: pointsAward,
       );
 }
 
@@ -492,6 +698,7 @@ class AppNotification {
   final int reviewId;
   final Map<String, dynamic>? shop;
   final String preview;
+  final String text; // achievement / badge notices carry their own text and no review
   final bool isRead;
   final String createdAt;
 
@@ -502,9 +709,13 @@ class AppNotification {
     required this.reviewId,
     this.shop,
     this.preview = '',
+    this.text = '',
     this.isRead = false,
     this.createdAt = '',
   });
+
+  /// Title / badge notice from the achievement system (no actor, no review).
+  bool get isAchievement => type == 'achievement' || type == 'badge';
 
   factory AppNotification.fromJson(Map<String, dynamic> j) => AppNotification(
         id: j['id'] as int,
@@ -513,6 +724,7 @@ class AppNotification {
         reviewId: (j['review_id'] as int?) ?? 0,
         shop: j['shop'] == null ? null : Map<String, dynamic>.from(j['shop'] as Map),
         preview: (j['preview'] as String?) ?? '',
+        text: (j['text'] as String?) ?? '',
         isRead: (j['is_read'] as bool?) ?? false,
         createdAt: (j['created_at'] as String?) ?? '',
       );

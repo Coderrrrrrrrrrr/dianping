@@ -9,6 +9,7 @@ import '../features/favorites/favorites_tab.dart';
 import '../features/home/home_tab.dart';
 import '../features/home/shell.dart';
 import '../features/map/map_tab.dart';
+import '../features/me/achievements_page.dart';
 import '../features/me/edit_profile_page.dart';
 import '../features/me/me_tab.dart';
 import '../features/me/my_reviews_page.dart';
@@ -19,17 +20,22 @@ import '../features/shops/shop_detail_page.dart';
 import '../features/shops/shop_edit_page.dart';
 import '../features/shops/shops_page.dart';
 
-final _rootKey = GlobalKey<NavigatorState>();
+/// Navigator of the root router; `rootNavigatorKey.currentContext` stays valid across page changes
+/// (used to show an award dialog on top of whatever page a save just navigated to).
+final rootNavigatorKey = GlobalKey<NavigatorState>();
 final _shellKey = GlobalKey<NavigatorState>();
 final rootMessengerKey = GlobalKey<ScaffoldMessengerState>();
 
 final routerProvider = Provider<GoRouter>((ref) {
-  final auth = ref.watch(authControllerProvider);
+  // Deliberately NOT watching authControllerProvider here: the router only needs to re-run its redirect
+  // when login/logout happens (see _AuthRefresh). Watching the whole state would build a brand-new router
+  // on every profile refresh (token refresh, saved profile, updated points) and reset the navigation stack.
   return GoRouter(
-    navigatorKey: _rootKey,
+    navigatorKey: rootNavigatorKey,
     initialLocation: '/home',
     refreshListenable: _AuthRefresh(ref),
     redirect: (context, state) {
+      final auth = ref.read(authControllerProvider);
       final loc = state.matchedLocation;
       final isPublic = loc == '/login' || loc == '/loading';
       if (!auth.initialized) return isPublic ? null : '/loading';
@@ -79,6 +85,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         ),
       ),
       GoRoute(path: '/me/edit', builder: (_, __) => const EditProfilePage()),
+      GoRoute(path: '/me/achievements', builder: (_, __) => const AchievementsPage()),
     ],
   );
 });

@@ -43,7 +43,7 @@ class MessagesTab extends ConsumerWidget {
           data: (data) {
             final items = ((data['items'] as List?) ?? []).map((e) => AppNotification.fromJson(e as Map<String, dynamic>)).toList();
             if (items.isEmpty) {
-              return ListView(children: const [SizedBox(height: 80), EmptyView(text: '还没有消息。有人赞或评论你的点评时会出现在这里', icon: Icons.notifications_none)]);
+              return ListView(children: const [SizedBox(height: 80), EmptyView(text: '还没有消息。有人赞或评论你的点评、你获得新称号或徽章时会出现在这里', icon: Icons.notifications_none)]);
             }
             return ListView.separated(
               itemCount: items.length,
@@ -58,28 +58,45 @@ class MessagesTab extends ConsumerWidget {
                       await ref.read(apiServiceProvider).markNotificationsRead([m.id]);
                       ref.invalidate(notificationsProvider);
                     } catch (_) {}
-                    if (shopId != null && context.mounted) context.push('/shops/$shopId');
+                    if (!context.mounted) return;
+                    if (m.isAchievement) {
+                      // title / badge notices from the achievement system lead to the achievements page
+                      context.push('/me/achievements');
+                      return;
+                    }
+                    if (shopId != null) context.push('/shops/$shopId');
                   },
                   child: Container(
                     color: m.isRead ? Colors.white : XZColors.soft.withValues(alpha: 0.45),
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Avatar(path: m.actor?.avatar, name: m.actor?.nickname ?? '用户', radius: 18),
+                      if (m.isAchievement)
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: const BoxDecoration(color: XZColors.soft, shape: BoxShape.circle),
+                          child: Center(child: Text(m.type == 'achievement' ? '🏆' : '🏅', style: const TextStyle(fontSize: 18))),
+                        )
+                      else
+                        Avatar(path: m.actor?.avatar, name: m.actor?.nickname ?? '用户', radius: 18),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          RichText(
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            text: TextSpan(
-                              style: const TextStyle(fontSize: 14, color: XZColors.ink, height: 1.35),
-                              children: [
-                                TextSpan(text: m.actor?.nickname ?? '有人', style: const TextStyle(fontWeight: FontWeight.w700)),
-                                TextSpan(text: m.type == 'like' ? ' 赞了你在「$shopName」的点评' : ' 评论了你在「$shopName」的点评'),
-                              ],
+                          if (m.isAchievement)
+                            Text(m.text, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: XZColors.primaryDark, height: 1.35))
+                          else
+                            RichText(
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              text: TextSpan(
+                                style: const TextStyle(fontSize: 14, color: XZColors.ink, height: 1.35),
+                                children: [
+                                  TextSpan(text: m.actor?.nickname ?? '有人', style: const TextStyle(fontWeight: FontWeight.w700)),
+                                  TextSpan(text: m.type == 'like' ? ' 赞了你在「$shopName」的点评' : ' 评论了你在「$shopName」的点评'),
+                                ],
+                              ),
                             ),
-                          ),
-                          if (m.preview.isNotEmpty)
+                          if (!m.isAchievement && m.preview.isNotEmpty)
                             Padding(
                               padding: const EdgeInsets.only(top: 3),
                               child: Text(m.preview, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: Colors.black54)),

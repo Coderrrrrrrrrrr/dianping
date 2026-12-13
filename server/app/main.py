@@ -7,11 +7,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from .achievements import backfill
 from .ai.worker import start_worker, stop_worker
 from .config import get_settings
 from .db import Base, engine
 from .migrate import migrate
-from .routers import app as app_routes
+from .routers import achievements, app as app_routes
 from .routers import auth, baidu, links, me, reviews, shops, users
 from .seed import seed
 
@@ -23,6 +24,12 @@ async def lifespan(app: FastAPI):
     Base.metadata.create_all(engine)
     migrate(engine)
     seed()
+    try:
+        counts = backfill()
+        if any(counts.values()):
+            logging.getLogger("xz.achievements").info("backfilled achievements: %s", counts)
+    except Exception:  # noqa: BLE001 - a ledger backfill problem must never keep the API down
+        logging.getLogger("xz.achievements").exception("achievement backfill failed")
     start_worker()
     yield
     stop_worker()
@@ -46,7 +53,7 @@ def create_app() -> FastAPI:
             allow_methods=["*"],
             allow_headers=["*"],
         )
-    for r in (auth.router, users.router, shops.router, reviews.router, me.router, baidu.router, links.router, app_routes.router):
+    for r in (auth.router, users.router, shops.router, reviews.router, me.router, achievements.router, baidu.router, links.router, app_routes.router):
         app.include_router(r)
     from .admin import router as admin_router
 

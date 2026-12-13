@@ -5,7 +5,7 @@
 <h1>用户（{{ rows|length }}）</h1>
 <form class="toolbar" method="get"><input type="text" name="q" value="{{ q }}" placeholder="搜索用户名 / 昵称 / 真实姓名 / 手机 / 微信"><button class="btn">搜索</button></form>
 <table>
-  <tr><th>ID</th><th>用户名 / 昵称</th><th>真实姓名</th><th>手机</th><th>微信</th><th>点评</th><th>收藏</th><th>角色</th><th>状态</th><th>最近登录</th><th>操作</th></tr>
+  <tr><th>ID</th><th>用户名 / 昵称</th><th>真实姓名</th><th>手机</th><th>微信</th><th>点评</th><th>收藏</th><th>积分 / 称号</th><th>徽章</th><th>角色</th><th>状态</th><th>最近登录</th><th>操作</th></tr>
   {% for u in rows %}
   <tr>
     <td>{{ u.id }}</td>
@@ -15,15 +15,36 @@
     <td class="mono">{{ u.wechat or '—' }}</td>
     <td>{{ u.review_count }}</td>
     <td>{{ u.favorite_count }}</td>
+    <td>
+      <strong>{{ u.points }}</strong> 分
+      {% if u.title %}<span class="badge brand">{{ u.title }}</span>{% else %}<span class="muted">暂无称号</span>{% endif %}
+      {% if u.board_points %}
+      <div class="muted" style="font-size:12px;margin-top:2px">
+        {% for g, p in u.board_points.items() %}{{ {'food': '吃喝', 'play': '玩乐', 'source': '溯源', 'life': '实用'}.get(g, g) }} {{ p }}{% if not loop.last %} · {% endif %}{% endfor %}
+      </div>
+      {% endif %}
+    </td>
+    <td>
+      {% for b in u.badges %}
+        {% set info = {'pioneer': ('🚩', '开荒者'), 'allrounder': ('🎯', '全能玩家'), 'popular': ('🔥', '人气地点')}.get(b.key, ('🏅', b.key)) %}
+        <span class="badge" title="{{ info[1] }}{% if b.note %} · {{ b.note }}{% endif %}">{{ info[0] }} {{ info[1] }}</span>
+      {% else %}<span class="muted">—</span>{% endfor %}
+    </td>
     <td>{% if u.is_admin %}<span class="badge brand">管理员</span>{% else %}<span class="badge">用户</span>{% endif %}</td>
     <td>{% if u.is_banned %}<span class="badge err">已封禁</span>{% else %}<span class="badge ok">正常</span>{% endif %}</td>
     <td class="muted">{{ u.last_login_at[:16].replace('T', ' ') if u.last_login_at else '—' }}</td>
-    <td class="row" style="min-width:260px;flex-wrap:nowrap">
+    <td class="row" style="min-width:520px;flex-wrap:nowrap">
+      <form class="inline row" method="post" action="/admin/users/{{ u.id }}/points" data-confirm="确定给 {{ u.username }} 调整积分？会记入积分流水。">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="text" name="delta" placeholder="±分" style="width:56px" inputmode="numeric">
+        <input type="text" name="note" placeholder="原因" style="width:84px">
+        <button class="btn sm">调整</button>
+      </form>
       <form class="inline" method="post" action="/admin/users/{{ u.id }}/ban"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm">{{ '解封' if u.is_banned else '封禁' }}</button></form>
       <form class="inline" method="post" action="/admin/users/{{ u.id }}/reset-password"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm">重置密码</button></form>
-      <form class="inline" method="post" action="/admin/users/{{ u.id }}/delete" data-confirm="确定删除用户 {{ u.username }}？其所有点评、点赞、评论都会被删除，不可恢复。"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger">删除</button></form>
+      <form class="inline" method="post" action="/admin/users/{{ u.id }}/delete" data-confirm="确定删除用户 {{ u.username }}？其所有点评、点赞、评论和积分都会被删除，不可恢复。"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm danger">删除</button></form>
     </td>
   </tr>
-  {% else %}<tr><td colspan="11" class="muted">没有匹配的用户</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="13" class="muted">没有匹配的用户</td></tr>{%endfor %}
 </table>
 {% endblock %}

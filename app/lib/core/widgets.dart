@@ -83,6 +83,45 @@ class PrivacyBadge extends StatelessWidget {
   }
 }
 
+/// Small pill with the user's highest title (新手 = grey, 达人 = board colour, 大神 = gold). Hidden when none.
+class TitleBadge extends StatelessWidget {
+  final String? title;
+  final int tier;
+  final String? group;
+  const TitleBadge({super.key, this.title, this.tier = -1, this.group});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = (title ?? '').trim();
+    if (t.isEmpty) return const SizedBox.shrink();
+    final Color bg;
+    final Color fg;
+    final IconData icon;
+    if (tier >= 2) {
+      bg = const Color(0xFFFFB703);
+      fg = const Color(0xFF5A3A00);
+      icon = Icons.emoji_events_outlined;
+    } else if (tier == 1) {
+      bg = XZColors.forGroup(group);
+      fg = Colors.white;
+      icon = Icons.verified;
+    } else {
+      bg = Colors.grey.shade200;
+      fg = Colors.grey.shade800;
+      icon = Icons.rocket_launch_outlined;
+    }
+    return Container(
+      padding: const EdgeInsets.fromLTRB(5, 1, 5, 1),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(5)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 10, color: fg),
+        const SizedBox(width: 2),
+        Text(t, style: TextStyle(fontSize: 10, color: fg, fontWeight: FontWeight.w700, height: 1.25)),
+      ]),
+    );
+  }
+}
+
 /// Colored board/category tag pill.
 class CategoryPill extends StatelessWidget {
   final Category? category;
@@ -423,7 +462,12 @@ class ReviewTile extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(r.author.nickname, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+              Row(children: [
+                Flexible(
+                  child: Text(r.author.nickname, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                ),
+                if (r.author.title.isNotEmpty) ...[const SizedBox(width: 5), TitleBadge(title: r.author.title, tier: r.author.tier, group: r.author.titleGroup)],
+              ]),
               Text(fmtTimeAgo(r.createdAt), style: const TextStyle(fontSize: 11, color: Colors.black45)),
             ]),
           ),

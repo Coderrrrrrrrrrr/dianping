@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
+from ..achievements import award_place_created, award_place_photos
 from ..ai.profile import haversine_m, heat, similar_shops
 from ..deps import CurrentUser, DbSession, OptionalUser
 from ..groups import GROUP_ORDER, GROUPS, clean_meta, group_of, group_order_key
@@ -563,11 +564,16 @@ def create_shop(body: ShopIn, user: CurrentUser, db: DbSession):
     db.add(shop)
     db.flush()
     bump_category_data(db, shop.category_id, grp["key"])
+    # achievements: points for recording a new place (no points when the Baidu POI already existed)
+    award = award_place_created(db, shop)
     db.commit()
     db.refresh(shop)
     if vis == "private" and city:
         resolve_city_center(db, city)
-    return JSONResponse(status_code=status.HTTP_201_CREATED, content={"existing": False, "shop": shop_summary(shop, viewer_id=user.id)})
+    return JSONResponse(
+        status_code=status.HTTP_201_CREATED,
+        content={"existing": False, "shop": shop_summary(shop, viewer_id=user.id), "points": award},
+    )
 
 
 @router.put("/shops/{shop_id}")
@@ -610,6 +616,7 @@ async def upload_shop_photos(shop_id: int, user: CurrentUser, db: DbSession, fil
         raise HTTPException(403, "只有添加这个地点的人或管理员可以上传照片")
     if len(shop.photos) + len(files) > 9:
         raise HTTPException(400, "每个地点最多 9 张照片")
+    had_photos = len(shop.photos) > 0
     saved = []
     for f in files:
         data = await f.read()
@@ -621,5 +628,9 @@ async def upload_shop_photos(shop_id: int, user: CurrentUser, db: DbSession, fil
     db.add_all(saved)
     bump_category_data(db, shop.category_id)
     db.commit()
+    if not had_photos:
+        # achievements: the first photo of a place (the response keeps its list shape for older apps)
+        award_place_photos(db, shop)
+        db.commit()
     rows = db.query(ShopPhoto).filter(ShopPhoto.shop_id == shop.id).order_by(ShopPhoto.sort).all()
     return [{"path": p.path, "thumb": p.thumb} for p in rows]

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from .achievements import primary_title
 from .groups import GROUPS, group_of
 from .models import (
     AppVersion,
@@ -26,7 +27,19 @@ def _iso(dt: datetime | None) -> str | None:
 
 
 def user_public(u: User) -> dict:
-    return {"id": u.id, "nickname": u.nickname, "avatar": u.avatar, "bio": u.bio, "created_at": _iso(u.created_at)}
+    tier, group, title = primary_title(u.board_points)
+    return {
+        "id": u.id,
+        "nickname": u.nickname,
+        "avatar": u.avatar,
+        "bio": u.bio,
+        "created_at": _iso(u.created_at),
+        # achievements: cached totals (see achievements.py); title is the highest one the user holds
+        "points": u.points or 0,
+        "title": title,
+        "tier": tier,
+        "title_group": group,
+    }
 
 
 def user_private(u: User) -> dict:
@@ -38,6 +51,8 @@ def user_private(u: User) -> dict:
             "phone": u.phone,
             "wechat": u.wechat,
             "is_admin": u.is_admin,
+            "board_points": u.board_points or {},
+            "badges": u.badges or [],
         }
     )
     return d
@@ -209,7 +224,12 @@ def comment(c: ReviewComment) -> dict:
 
 
 def notification(n: Notification, comment_text: str | None = None) -> dict:
-    preview = comment_text if (n.type == "comment" and comment_text) else (n.review.content[:60] if n.review and n.review.content else "")
+    if n.type in ("achievement", "badge") or n.review is None:
+        preview = n.text or ""  # achievement / badge notices carry their own short text
+    elif n.type == "comment" and comment_text:
+        preview = comment_text
+    else:
+        preview = n.review.content[:60] if n.review.content else ""
     return {
         "id": n.id,
         "type": n.type,
@@ -218,6 +238,7 @@ def notification(n: Notification, comment_text: str | None = None) -> dict:
         "shop": {"id": n.review.shop.id, "name": n.review.shop.name} if n.review and n.review.shop else None,
         "comment_id": n.comment_id,
         "preview": preview,
+        "text": n.text or "",
         "is_read": n.is_read,
         "created_at": _iso(n.created_at),
     }

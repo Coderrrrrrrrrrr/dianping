@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api.dart';
 import '../../core/config.dart';
 import '../../core/models.dart';
+import '../../core/points_ui.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/utils.dart';
@@ -35,6 +36,10 @@ class _ShopDetailPageState extends ConsumerState<ShopDetailPage> {
   void initState() {
     super.initState();
     _loadReviews();
+    // a place just saved by its creator sends its points / title / badge here
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) showPendingAward(context);
+    });
   }
 
   Future<void> _loadReviews({bool reset = true}) async {

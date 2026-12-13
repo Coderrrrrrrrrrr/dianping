@@ -106,12 +106,18 @@ def test_full_flow(client):
     r = client.post(f"/api/reviews/{review['id']}/comments", json={"content": "下次一起去"}, headers=h2)
     assert r.status_code == 201
     r = client.get("/api/notifications", headers=h)
-    assert r.json()["unread_count"] == 2
+    notices = r.json()
+    # the like + the comment, plus the achievement notices earned by recording the first place (title, maybe a badge)
+    social = [n for n in notices["items"] if n["type"] in ("like", "comment")]
+    awards = [n for n in notices["items"] if n["type"] in ("achievement", "badge")]
+    assert len(social) == 2
+    assert any(n["type"] == "achievement" and "称号" in n["text"] for n in awards)
+    assert len(social) + len(awards) == notices["unread_count"]
     r = client.get(f"/api/reviews/{review['id']}/comments", headers=h2)
     assert r.json()[0]["content"] == "下次一起去" and r.json()[0]["can_delete"] is True
     assert client.get(f"/api/reviews/{review['id']}/comments", headers=h).json()[0]["can_delete"] is False
     r = client.post("/api/notifications/read", json={}, headers=h)
-    assert r.json()["marked"] == 2
+    assert r.json()["marked"] == notices["unread_count"]
 
     # favorites
     r = client.put(f"/api/me/favorites/{shop['id']}", json={"kind": "want"}, headers=h2)

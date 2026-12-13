@@ -12,6 +12,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, or_
 from sqlalchemy.orm import joinedload
 
+from ..achievements import adjust, revoke_review, revoke_shop
 from ..ai.profile import recompute_shop
 from ..ai.scoring import DEFAULT_RUBRIC
 from ..ai.worker import enqueue, wake
@@ -26,6 +27,7 @@ from ..models import (
     Category,
     Favorite,
     Notification,
+    PointEvent,
     RefreshToken,
     Review,
     ReviewComment,
@@ -262,6 +264,7 @@ async def user_delete(request: Request, user_id: int, _=Depends(require_admin)):
     db.query(RefreshToken).filter(RefreshToken.user_id == user_id).delete()
     db.query(Favorite).filter(Favorite.user_id == user_id).delete()
     db.query(Review).filter(Review.user_id == user_id).delete()
+    db.query(PointEvent).filter(PointEvent.user_id == user_id).delete()  # the points ledger goes with the account
     # shops the user created stay, but no longer point at the account
     db.query(Shop).filter(Shop.created_by == user_id).update({"created_by": None})
     delete_media(u.avatar)
@@ -270,6 +273,30 @@ async def user_delete(request: Request, user_id: int, _=Depends(require_admin)):
     for sid in shop_ids:
         recompute_shop(db, sid)
     return redirect("/admin/users", f"已删除用户 {u.username}")
+
+
+@router.post("/users/{user_id}/points")
+async def user_points(request: Request, user_id: int, _=Depends(require_admin)):
+    """Manual correction of a user's points (kept as a ledger line so it can be traced)."""
+    await _check(request)
+    db = next(get_db())
+    u = db.get(User, user_id)
+    if u is None:
+        return redirect("/admin/users", "用户不存在", "err")
+    f = request._form  # type: ignore[attr-defined]
+    try:
+        delta = int(str(f.get("delta") or "").replace("+", "").strip())
+    except ValueError:
+        return redirect("/admin/users", "积分必须是整数（可带负号）", "err")
+    if delta == 0:
+        return redirect("/admin/users", "积分变动不能为 0", "err")
+    if abs(delta) > 10000:
+        return redirect("/admin/users", "单次调整不能超过 10000 分", "err")
+    note = str(f.get("note") or "").strip()[:80] or "管理员调整"
+    adjust(db, u, delta, note)
+    db.commit()
+    verb = "增加" if delta > 0 else "扣除"
+    return redirect("/admin/users", f"已为 {u.username} {verb} {abs(delta)} 分（{note}），当前 {u.points} 分")
 
 
 async def _check(request: Request) -> None:
@@ -395,6 +422,7 @@ async def shop_delete(request: Request, shop_id: int, _=Depends(require_admin)):
         db.query(Notification).filter(Notification.review_id.in_(review_ids)).delete()
     db.query(Review).filter(Review.shop_id == shop_id).delete()
     db.query(Favorite).filter(Favorite.shop_id == shop_id).delete()
+    revoke_shop(db, shop_id, "地点已删除")  # achievements: a deleted place gives no points
     db.delete(shop)
     bump_category_data(db, cat_id)
     db.commit()
@@ -422,6 +450,7 @@ async def shop_merge(request: Request, shop_id: int, _=Depends(require_admin)):
         p.shop_id = dst.id
     src.status = "hidden"
     src.merged_into_id = dst.id
+    revoke_shop(db, src.id, "重复地点被合并")  # achievements: a duplicate was never a new place
     bump_category_data(db, src.category_id)
     bump_category_data(db, dst.category_id)
     db.commit()
@@ -500,6 +529,8 @@ async def review_status(request: Request, review_id: int, _=Depends(require_admi
     if r is None:
         raise HTTPException(404)
     r.status = str(request._form.get("status") or "active")  # type: ignore[attr-defined]
+    if r.status != "active":
+        revoke_review(db, r.id, "点评已隐藏")  # achievements: a hidden review keeps no first-review award
     db.commit()
     recompute_shop(db, r.shop_id)
     return redirect("/admin/reviews", "已更新状态")
@@ -516,6 +547,7 @@ async def review_delete(request: Request, review_id: int, _=Depends(require_admi
     for p in r.photos:
         delete_media(p.path)
     db.query(Notification).filter(Notification.review_id == r.id).delete()
+    revoke_review(db, r.id, "点评已删除")
     db.commit()
     recompute_shop(db, r.shop_id)
     return redirect("/admin/reviews", "已删除点评")

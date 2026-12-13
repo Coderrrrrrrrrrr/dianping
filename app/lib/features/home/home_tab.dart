@@ -523,9 +523,16 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
                                 final content = (c['content'] ?? '').toString();
                                 final canDelete = c['can_delete'] == true;
                                 final id = (c['id'] as num?)?.toInt() ?? 0;
+                                final authorTitle = (author?['title'] ?? '').toString();
                                 return ListTile(
                                   leading: Avatar(path: avatar, name: nickname),
-                                  title: Text(content),
+                                  title: Row(children: [
+                                    Expanded(child: Text(content)),
+                                    if (authorTitle.isNotEmpty) ...[
+                                      const SizedBox(width: 6),
+                                      TitleBadge(title: authorTitle, tier: (author?['tier'] as num?)?.toInt() ?? -1, group: author?['title_group'] as String?),
+                                    ],
+                                  ]),
                                   subtitle: Text(nickname, style: const TextStyle(fontSize: 12)),
                                   trailing: canDelete
                                       ? IconButton(

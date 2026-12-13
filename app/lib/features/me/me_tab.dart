@@ -6,6 +6,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../../core/api.dart';
 import '../../core/auth.dart';
 import '../../core/config.dart';
+import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
@@ -40,7 +41,10 @@ class MeTab extends ConsumerWidget {
               const SizedBox(width: 16),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(user.nickname, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                  Row(children: [
+                    Flexible(child: Text(user.nickname, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700))),
+                    if (user.title.isNotEmpty) ...[const SizedBox(width: 6), TitleBadge(title: user.title, tier: user.tier, group: user.titleGroup)],
+                  ]),
                   if (user.bio.isNotEmpty) Text(user.bio, style: const TextStyle(fontSize: 13, color: Colors.black54)),
                   const SizedBox(height: 4),
                   Text('@${user.username ?? ''}', style: const TextStyle(fontSize: 12, color: Colors.black38)),
@@ -48,6 +52,7 @@ class MeTab extends ConsumerWidget {
               ),
             ]),
           ),
+          const _AchievementsCard(),
           Container(
             color: Colors.white,
             margin: const EdgeInsets.only(top: 8),
@@ -62,6 +67,14 @@ class MeTab extends ConsumerWidget {
           Container(
             color: Colors.white,
             child: Column(children: [
+              ListTile(
+                leading: const Icon(Icons.emoji_events_outlined, color: Color(0xFFF2A900)),
+                title: const Text('我的成就'),
+                subtitle: const Text('积分、称号、徽章与好友榜', style: TextStyle(fontSize: 12)),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push('/me/achievements'),
+              ),
+              const Divider(height: 1, indent: 56),
               ListTile(
                 leading: const Icon(Icons.rate_review_outlined, color: XZColors.primary),
                 title: const Text('我的点评'),
@@ -195,5 +208,87 @@ class _Stat extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Points / title / four-board progress strip on the profile page; taps through to the achievements page.
+class _AchievementsCard extends ConsumerWidget {
+  const _AchievementsCard();
+
+  static const _order = ['food', 'play', 'source', 'life'];
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final me = ref.watch(authControllerProvider).user;
+    final s = ref.watch(achievementsProvider).value;
+    final points = s?.points ?? me?.points ?? 0;
+    final title = s?.title ?? me?.title ?? '';
+    final tier = s?.tier ?? me?.tier ?? -1;
+    final group = s?.titleGroup ?? me?.titleGroup;
+    return InkWell(
+      onTap: () => context.push('/me/achievements'),
+      child: Container(
+        color: Colors.white,
+        margin: const EdgeInsets.only(top: 8),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(Icons.emoji_events_outlined, size: 20, color: title.isEmpty ? Colors.grey.shade400 : (tier >= 2 ? const Color(0xFFF2A900) : XZColors.forGroup(group))),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                title.isEmpty ? '还没有称号，录入第一处地点即可获得「新手」' : '当前称号',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, color: title.isEmpty ? Colors.black45 : Colors.black87),
+              ),
+            ),
+            if (title.isNotEmpty) TitleBadge(title: title, tier: tier, group: group),
+            const SizedBox(width: 10),
+            Text('$points', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: XZColors.primary)),
+            const Text(' 分', style: TextStyle(fontSize: 12, color: Colors.black54)),
+            const Icon(Icons.chevron_right, size: 18, color: Colors.black38),
+          ]),
+          if (s != null && s.boards.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                for (final key in _order)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 10),
+                      child: _MiniBoard(board: s.boards[key] ?? BoardProgress(key: key, name: XZColors.nameForGroup(key))),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+}
+
+class _MiniBoard extends StatelessWidget {
+  final BoardProgress board;
+  const _MiniBoard({required this.board});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = XZColors.forGroup(board.key, hex: board.color);
+    final progress = board.nextAt == null ? (board.points > 0 ? 1.0 : 0.0) : (board.points / board.nextAt!).clamp(0.0, 1.0);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Icon(XZColors.iconForGroup(board.key), size: 13, color: color),
+        const SizedBox(width: 3),
+        Expanded(child: Text(board.name, maxLines: 1, style: const TextStyle(fontSize: 11.5, color: Colors.black54))),
+        Text('${board.points}', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color)),
+      ]),
+      const SizedBox(height: 4),
+      ClipRRect(
+        borderRadius: BorderRadius.circular(3),
+        child: LinearProgressIndicator(value: progress, minHeight: 5, backgroundColor: color.withValues(alpha: 0.12), valueColor: AlwaysStoppedAnimation(color)),
+      ),
+    ]);
   }
 }

@@ -29,6 +29,10 @@ class User(Base):
     is_banned: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     last_login_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    # achievements (see achievements.py): cached totals, always recomputed from point_events
+    points: Mapped[int] = mapped_column(Integer, default=0)
+    board_points: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)  # {"food": 35, ...}
+    badges: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)  # [{"key": "pioneer", "at": ..., "note": ...}]
 
     reviews: Mapped[list["Review"]] = relationship(back_populates="author")
 
@@ -184,15 +188,36 @@ class Notification(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)  # recipient
-    type: Mapped[str] = mapped_column(String(16))  # like | comment
-    actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
-    review_id: Mapped[int] = mapped_column(ForeignKey("reviews.id"))
+    # like | comment | achievement | badge  (the last two carry `text` and no review / actor)
+    type: Mapped[str] = mapped_column(String(16))
+    actor_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    review_id: Mapped[Optional[int]] = mapped_column(ForeignKey("reviews.id"), nullable=True)
     comment_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+    text: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
-    actor: Mapped["User"] = relationship(foreign_keys=[actor_user_id])
-    review: Mapped["Review"] = relationship()
+    actor: Mapped[Optional["User"]] = relationship(foreign_keys=[actor_user_id])
+    review: Mapped[Optional["Review"]] = relationship()
+
+
+class PointEvent(Base):
+    """One line of the points ledger. Every grant and every revocation is a row, so a user's total is
+    always ``SUM(delta)`` and an award can be undone exactly when its reason disappears.
+    """
+
+    __tablename__ = "point_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    delta: Mapped[int] = mapped_column(Integer)
+    # place_new | place_meta | place_photos | first_review | admin | revoked
+    reason: Mapped[str] = mapped_column(String(20))
+    group: Mapped[str] = mapped_column(String(20), default="")  # board the points count towards ("" = none)
+    shop_id: Mapped[Optional[int]] = mapped_column(nullable=True, index=True)
+    review_id: Mapped[Optional[int]] = mapped_column(nullable=True, index=True)
+    note: Mapped[str] = mapped_column(String(160), default="")
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
 class AIJob(Base):

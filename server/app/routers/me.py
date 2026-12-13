@@ -3,6 +3,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import joinedload
 
+from ..achievements import check_popular
 from ..ai.profile import recompute_shop
 from ..deps import CurrentUser, DbSession
 from ..models import Favorite, Notification, ReviewComment, Shop
@@ -31,6 +32,8 @@ def set_favorite(shop_id: int, body: FavoriteIn, user: CurrentUser, db: DbSessio
     elif fav is None:
         db.add(Favorite(user_id=user.id, shop_id=shop_id, kind=body.kind))
         shop.favorite_count = (shop.favorite_count or 0) + 1
+        db.flush()
+        check_popular(db, shop)  # achievements: the creator's place reached POPULAR_FAVORITES saves
     else:
         fav.kind = body.kind
     bump_category_data(db, shop.category_id)
@@ -53,8 +56,8 @@ def list_notifications(user: CurrentUser, db: DbSession, page: int = 1, page_siz
     rows = q.offset((page - 1) * page_size).limit(page_size).all()
     comment_ids = [n.comment_id for n in rows if n.comment_id]
     comments = {c.id: c.content for c in db.query(ReviewComment).filter(ReviewComment.id.in_(comment_ids)).all()} if comment_ids else {}
-    # hide notifications whose review was deleted
-    rows = [n for n in rows if n.review is not None and n.review.status == "active"]
+    # hide notifications whose review was deleted; achievement / badge notices have no review and always stay
+    rows = [n for n in rows if n.type in ("achievement", "badge") or (n.review is not None and n.review.status == "active")]
     return {
         "items": [notification(n, comments.get(n.comment_id)) for n in rows],
         "unread_count": unread,

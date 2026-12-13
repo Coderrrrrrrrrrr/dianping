@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/api.dart';
 import '../../core/models.dart';
+import '../../core/points_ui.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
@@ -223,6 +224,7 @@ class _ShopEditPageState extends ConsumerState<ShopEditPage> {
     final meta = _collectMeta(activeGroup);
     try {
       int shopId;
+      PointsAward? award;
       if (_existing != null) {
         await api.updateShop(
           _existing!.id,
@@ -238,7 +240,7 @@ class _ShopEditPageState extends ConsumerState<ShopEditPage> {
         );
         shopId = _existing!.id;
       } else {
-        final (shop, existed) = await api.createShop(
+        final (shop, existed, earned) = await api.createShop(
           name: _name.text.trim(),
           categoryId: _categoryId!,
           address: _address.text.trim(),
@@ -253,13 +255,33 @@ class _ShopEditPageState extends ConsumerState<ShopEditPage> {
           meta: meta,
         );
         shopId = shop.id;
+        award = earned;
         if (existed && mounted) toast(context, '这个地点已经有人添加过了，直接用现有的');
       }
       if (_photos.isNotEmpty) {
+        // The photo endpoint keeps its list shape for older apps: the first-photo bonus (+5) is read back
+        // from the points summary instead, so it can be shown together with the points of a new place.
+        final before = (await api.myAchievements()).points;
         await api.uploadShopPhotos(shopId, _photos);
+        final after = await api.myAchievements();
+        final gain = after.points - before;
+        if (gain > 0) {
+          award = (award ?? const PointsAward()).copyWith(
+            granted: (award?.granted ?? 0) + gain,
+            total: after.points,
+            events: [...?award?.events, {'delta': gain, 'reason': 'place_photos', 'text': '地点首次有照片'}],
+          );
+        }
       }
       invalidateShops(ref);
       ref.invalidate(shopDetailProvider(shopId));
+      if (!mounted) return;
+      // refresh the cached points while this widget is alive, park the award, navigate: the destination
+      // page presents the award from its first frame (a dialog pushed here would be removed with this page)
+      if (widget.shopId == null) {
+        await refreshAchievements(ref);
+        setPendingAward(award);
+      }
       if (!mounted) return;
       final mode = widget.prefill['mode'];
       if (widget.shopId == null && mode == 'review') {

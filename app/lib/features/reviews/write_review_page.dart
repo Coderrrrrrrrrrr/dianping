@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/api.dart';
 import '../../core/models.dart';
+import '../../core/points_ui.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
@@ -35,6 +36,10 @@ class _WriteReviewPageState extends ConsumerState<WriteReviewPage> {
   @override
   void initState() {
     super.initState();
+    // a place just created from the picker sends its points / title / badge here
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) showPendingAward(context);
+    });
     _content.text = widget.initialContent;
     if (widget.initialPrice != null) _price.text = widget.initialPrice!.toStringAsFixed(0);
     ref.read(apiServiceProvider).shopDetail(widget.shopId).then((s) {
@@ -67,10 +72,12 @@ class _WriteReviewPageState extends ConsumerState<WriteReviewPage> {
     final api = ref.read(apiServiceProvider);
     try {
       final Review review;
+      PointsAward? award;
       if (widget.reviewId != null) {
         review = await api.updateReview(widget.reviewId!, content: text, pricePerPerson: price);
       } else {
         review = await api.createReview(widget.shopId, content: text, pricePerPerson: price);
+        award = review.pointsAward; // set when this is the place's first review (+5)
       }
       if (_photos.isNotEmpty) {
         setState(() => _uploadProgress = 0.01);
@@ -82,7 +89,11 @@ class _WriteReviewPageState extends ConsumerState<WriteReviewPage> {
       ref.invalidate(latestReviewsProvider);
       ref.invalidate(myReviewsProvider(1));
       if (!mounted) return;
-      toast(context, widget.reviewId != null ? '已保存修改' : '发布成功！');
+      final earned = award != null && !award.isEmpty;
+      if (earned) await refreshAchievements(ref); // while this page is alive; the award is presented where we land
+      if (!mounted) return;
+      if (!earned) toast(context, widget.reviewId != null ? '已保存修改' : '发布成功！');
+      setPendingAward(earned ? award : null); // the place page presents it from its first frame
       if (widget.fromNewShop) {
         final router = GoRouter.of(context);
         router.pop();
