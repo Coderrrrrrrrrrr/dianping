@@ -92,11 +92,12 @@ def main() -> int:
             return 1
         latest = [x for x in rows if x["latest"]]
         latest_code = latest[0]["code"] if latest else max(x["code"] for x in rows)
+        stable = stable_code(a.stable_ref)[0]
         if a.keep:
             keep = {int(x) for x in a.keep.split(",") if x.strip()}
             print("keep (explicit):", sorted(keep))
         else:
-            keep = {stable_code(a.stable_ref)[0], latest_code}
+            keep = {stable, latest_code}
             print("keep: stable + latest =", sorted(keep))
         doomed = [x for x in rows if x["code"] not in keep]
         kept = [x for x in rows if x["code"] in keep]
@@ -107,9 +108,16 @@ def main() -> int:
         for code in sorted(keep):
             if not any(x["code"] == code for x in rows):
                 print(f"  warning: version code {code} is not on the server")
-        if len(kept) < 2:
+        # Right after a stable merge the stable and the latest version are the same build: one package is then
+        # the complete retention set. Any other single-version outcome is refused.
+        single_is_stable_and_latest = (
+            not a.keep and len(kept) == 1 and kept[0]["code"] == stable and stable == latest_code and kept[0]["latest"]
+        )
+        if len(kept) < 2 and not single_is_stable_and_latest:
             print("refusing: fewer than 2 versions would remain")
             return 2
+        if single_is_stable_and_latest:
+            print(f"note: stable and latest are both version code {stable}; keeping only that package")
         if not doomed:
             print("nothing to delete")
             return 0

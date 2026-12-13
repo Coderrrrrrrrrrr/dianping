@@ -1,13 +1,18 @@
 # 小众点评 · 进度记录
 
-> 最后更新：2026-12-13 14:25（Asia/Shanghai）
-> 续接时先读本文件，再读 `docs/DESIGN.md`（设计；§10 是已确认的 v2 方案，§10.8-5 记录 AI 评分暂缓）和 `docs/OPERATIONS.md`（部署/打包/真机调试）。
+> 最后更新：2026-12-13 15:00（Asia/Shanghai）
+> 续接时先读本文件，再读 `docs/DESIGN.md`（设计；§10 是已确认的 v2 方案，§10.8-5 记录 AI 评分暂缓、§10.8-6 记录稳定版合并）和 `docs/OPERATIONS.md`（部署/打包/真机调试）。
 
-## 下一步（断点 3：v1.3.0 客户端缓存）
+## 下一步（成就系统 → 客户端缓存）
 
-1. **断点 1 + 断点 2 已完成并上线（2026-12-13）**：线上为 `v1.2.0(9)`，稳定版 `1.1.1(7)` 并存；服务端已部署 v1.2.0（pytest 15/15），S8 真机双视角验证通过。
+1. **稳定版已合并（2026-12-13）**：`main` = **`v1.2.1(10)`**（Administrator 明确授权），线上 `https://xz.justbuy.cloud/apks/10-ca8b13f8137f8e3a16184ac79917b7b4.apk`；服务器与本地 `release/` 只保留这一个包（稳定版与最新版重合）。
 2. **AI 评分暂缓（Administrator 2026-12-13 指示）**：AI 评分不是当前重点，先略过，待后期确定 AI 的使用时机再完善。服务端 AI 管线保留不动（有分数时客户端正常显示），客户端已弱化：无分数不占位、不显示「AI 评分中」、详情页不再轮询；后续开发不要把 AI 评分当作功能依赖或验收项。
-3. **断点 3 待做（v1.3.0 客户端缓存）**：
+3. **下一项：成就系统（Administrator 2026-12-13 新需求）**——「每个用户首次录入新地点后可获得相应分数，并在积分累计过程中获得“美食达人”“供应链达人”等称号」。计分规则 / 称号阶梯 / 展示位置 / 发版安排已向 Administrator 提问确认，**按其答复实现**；未答复的部分采用提问里的推荐项：
+   - 计分（推荐）：录入新地点 +10（每个地点只计一次，重复 / 被合并 / 被删除不计或扣回）；带图 +5；板块专属信息填 ≥3 项 +5；给新地点写首条点评 +5。
+   - 称号（推荐）：每个板块按该板块积分三级——`≥10 新手`（吃喝 / 玩乐 / 溯源 / 生活新手）→ `≥100 达人`（**美食达人 / 玩乐达人 / 供应链达人 / 生活达人**）→ `≥300 大神`。昵称旁展示已获得的最高称号。
+   - 展示（推荐）：「我的」页积分 + 称号 + 四板块进度 + 积分明细；点评 / 评论昵称旁称号小徽章；达成称号时祝贺弹窗 + 消息；可选好友积分排行榜。
+   - 服务端设计：`point_events` 流水表（可审计、可精确扣回）+ `users.points` / `users.board_points` 冗余列；在 `create_shop`（`existing == False`）、首次传图、首条点评处加分；后台删除 / 合并地点、删除或隐藏点评时扣回；启动时对历史地点幂等补记；后台用户页显示积分与称号并支持手动调整。
+4. **再下一项：v1.3.x 客户端缓存**（原断点 3，内容不变）：
    - 「我的 → 缓存与离线」：温和引导授权开关（首次说明 + 可随时关闭，关闭则纯在线请求）；
    - 按「当前登录用户 + 板块/类目」本机缓存（服务端下发的私密点已是脱敏数据，本机不存他人真实私密坐标）；
    - 进板块/类目/地图先渲染本机缓存秒开，后台用 `GET /api/sync/versions`（约 200B）比对版本，一致则零正文流量，落后则用 `GET /api/shops/snapshot?group=…|category_id=…`（带 `ETag/304`）整体刷新该板块/类目；
@@ -16,7 +21,14 @@
 
 ## 一句话现状
 
-**线上 `v1.2.0(9)`**（`https://xz.justbuy.cloud/apks/9-9269fe3215c42f8a51eafc189e2401df.apk`，稳定版 `1.1.1(7)` 并存，服务器与本地 `release/` 均已按双版本规则清理）。四大板块、两级类目、公开/私密（城市级 🔒 模糊 + 后台透明）、板块专属字段、板块筛选与分色地图图钉均已真机验证；地图与测试数据已清空。
+**线上与稳定版都是 `v1.2.1(10)`**（`main` = `v1.2.1`，服务器与本地 `release/` 只留这一个包）。四大板块、两级类目、公开/私密（城市级 🔒 模糊 + 后台透明）、板块专属字段、板块筛选与分色地图图钉均已真机验证（含通用包）。线上库里有 Administrator 自己的测试数据：地点「test」+ emutest 的点评，**不要清理**。
+
+## 2026-12-13 下午：v1.2.1(10) 修复发版 + 合并 main
+
+- **发版失误与修复**：`1.2.0(9)` 的通用包是 13:50 构建的，早于 14:11 的地图图钉修复（第三次构建只重建了 arm64），包内 **0 个图钉资源** → 通用包用户地图不显示图钉；S8 验证用的是 arm64 所以没发现。处理：用当前代码重新构建 arm64 + universal 为 **`1.2.1(10)`**，这次把 **universal** 装到 S8 验证（临时造 1 公开 + 1 私密点，紫色 🔒 / 橙色 / 绿色图钉均显示），发布后比对服务器记录的 sha256 与本地验证包一致。
+- **合并 main**：`main` 快进到 `v1.2.1(10)` 并打 tag `v1.2.1`（`backup-github.ps1 -AllowMain`，Administrator 明确授权）；`0e4a9e3` 是 `v1.2.0` 源码（未打 tag，因其通用包有缺陷）。
+- **双版本清理**：稳定版与最新版重合 → 服务器与本地只留 `1.2.1(10)`；`prune-apks.py` 增加「稳定版 == 最新版时允许只留一个包」的窄口径放行，其余少于 2 个的情况仍然拒绝。
+- **误删账号事故与恢复（如实记录）**：清理临时账号 `xz_v121_tmp` 时，脚本用「该行之前 700 字符包含用户名」做匹配，结果把上一行的 **`emufriend`（id=5，12-09 创建、从未登录、无任何内容的模拟器测试账号）** 一并删除了。处理：从当天 03:30 备份只读核对（无点评 / 评论 / 赞 / 收藏 / 地点），线上库核对无悬空计数与孤儿地点，随后以应用同 uid 把这一行按原 id 精确恢复（先留 `/tmp` 安全副本，恢复后复核用户表为 `admin / emutest / emufriend`，其他数据未动）。**教训**：后台批量清理必须按「用户名精确匹配本行」或先列出 id → 用户名映射再逐个二次确认；优先用带唯一 id 的接口而不是解析 HTML 上下文。
 
 ## 本轮（2026-12-13 断点 2）
 
@@ -63,8 +75,9 @@
 ## 已知问题 / 待办
 
 - 地图 marker 点击需用 `input swipe x y x y 80`（`input tap` 在百度地图 TextureView 上不触发）；真手指点击未单独验证。
-- 地图当前仍为「全量图钉 + 首次居中」模式（数据量小于 10 时足够）；视野分级 + 增量 + 原生聚合留到断点 4（v1.3.0 地图性能）。
-- 写点评页从首页进入时「换一处」会丢失 `group` 参数（小问题，断点 3 顺手修）。
+- 地图当前仍为「全量图钉 + 首次居中」模式（数据量小于 10 时足够）；视野分级 + 增量 + 原生聚合留到客户端缓存 / 地图性能版本。
+- 写点评页从首页进入时「换一处」会丢失 `group` 参数（小问题，做缓存版时顺手修）。
+- 通用包验证：S8 是 arm64，`install -r` 通用包会按 arm64 运行；纯 32 位机型未实机验证。
 - 高德地点页链接目前靠百度候选，用户若有高德 Web 服务 Key 可精确解析：`set-env.ps1 -Name XZ_AMAP_WEB_KEY -Value …`。
 - 腾讯地图分享链接未做（用户暂无样本）。
 - GitHub `main` 分支仍停在 `v1.1.1`（`8f7c4a8`），最新代码在 `dev/<日期>`，待用户同意后再决定是否合并进 `main`。
@@ -72,7 +85,9 @@
 ## 速查
 
 - **GitHub 备份**：`powershell -ExecutionPolicy Bypass -File deploy\scripts\backup-github.ps1 -Branch dev/<日期>`（走 Clash 代理与 `deploy/.secret/github-token.txt`）。**未经 Administrator 同意不得推送/覆盖 main**（pre-push 钩子会拒绝）。
-- 发版：改 `app/pubspec.yaml` 版本 → `deploy/scripts/build-apk.ps1 -Universal` → `deploy/scripts/publish-apk.ps1 -Apk release\xiaozhong-x.y.z-N-universal.apk -VersionName x.y.z -VersionCode N -Notes "..."` → `python deploy\scripts\prune-apks.py`（先 dry run）→ `--yes`；本地 `release/` 同步只留稳定版 + 最新版。
+- 发版：改 `app/pubspec.yaml` 版本 → `deploy/scripts/build-apk.ps1 -Universal` → **先确认要发布的那个包就是真机验证过的构建**（比较构建时间 / sha256；用 `[IO.Compression.ZipFile]` 查看 APK 内 `assets/flutter_assets/assets/...` 是否齐全），通用包有改动时把 universal 装到 S8 验证 → `deploy/scripts/publish-apk.ps1 -Apk release\xiaozhong-x.y.z-N-universal.apk -VersionName x.y.z -VersionCode N -Notes "..."` → `python deploy\scripts\prune-apks.py`（先 dry run）→ `--yes`；本地 `release/` 同步只留稳定版 + 最新版（重合时只留一个）。
+- 后台清理测试数据：**只在脚本里删除本次自己创建、且按用户名 / 地点名精确匹配到本行的记录**，删除前打印 id → 名称映射；绝不解析 HTML 上下文片段做匹配。
+- 服务器只读排查 / 精确修复：`powershell -ExecutionPolicy Bypass -File deploy\.tmp\remote-run.ps1 -Command "..."`（dot-source `ssh-common.ps1` 会被执行策略拦截，必须走 `-File`）；SQLite 是 WAL 模式（主文件仅 4 KB，数据都在 `-wal`），看库要连同 `-wal/-shm` 一起拷到 `/tmp` 再用 `docker run --rm --network none -v /tmp/xzchk:/chk xz/xiaozhong:latest python …` 只读打开；写操作用 `--user 986:978`（应用同 uid）。每日备份：`/var/backups/xiaozhong/xz-*.tgz`（含 `data/` 的 db / wal / shm / media）。
 - 服务端部署：`powershell -ExecutionPolicy Bypass -File deploy\scripts\deploy.ps1 -SkipSetup`；pytest 用 `server\.venv\Scripts\python.exe -m pytest -q`（直接跑 `pytest.exe` 会找不到 `app` 模块）。
 - Flutter：`powershell -ExecutionPolicy Bypass -File deploy\scripts\flutter.ps1 analyze|build ...`（`D:\flutter\flutter\bin\flutter.bat`）。
 - 真机 Wi-Fi adb：插线后 `adb -s 98899a32564d445548 tcpip 5555`，读 `wlan0` IP 再 `adb connect <IP>:5555`（当前 `192.168.2.102:5555`）；启动用 `monkey -p com.xiaozhong.dianping -c android.intent.category.LAUNCHER 1`（MainActivity 不在包根目录，`am start -n` 会报错）；输入中文先 `ime set com.android.adbkeyboard/.AdbIME`，用 `am broadcast -a ADB_INPUT_TEXT --es msg "文字"`（链接里的 `&` 要写成 `\&`）；熄屏会黑屏截图，`settings put system screen_off_timeout 600000`，用完改回 120000；定位需 `settings put secure location_enabled 1` 并 `pm grant … ACCESS_FINE_LOCATION`。
