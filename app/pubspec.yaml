@@ -1,7 +1,7 @@
 name: xiaozhong_dianping
 description: "小众点评 —— 朋友圈子的店铺点评 App（AI 打分）"
 publish_to: 'none'
-version: 1.1.2+8
+version: 1.2.0+9
 
 environment:
   sdk: ^3.13.2
@@ -39,6 +39,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/icon/brand.png
+    - assets/markers/
 
 flutter_launcher_icons:
   android: "ic_launcher"

@@ -8,20 +8,38 @@ import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 
-/// Keeps the search/filter state for the shops list page.
+/// Keeps the search/filter state for the places list page.
 class ShopsFilter {
+  final String? group;
   final int? categoryId;
+  final String city;
   final String q;
   final String sort;
-  const ShopsFilter({this.categoryId, this.q = '', this.sort = 'hot'});
-  ShopsFilter copyWith({int? categoryId, bool clearCategory = false, String? q, String? sort}) =>
-      ShopsFilter(categoryId: clearCategory ? null : (categoryId ?? this.categoryId), q: q ?? this.q, sort: sort ?? this.sort);
+  const ShopsFilter({this.group, this.categoryId, this.city = '', this.q = '', this.sort = 'hot'});
+
+  ShopsFilter copyWith({
+    String? group,
+    bool clearGroup = false,
+    int? categoryId,
+    bool clearCategory = false,
+    String? city,
+    String? q,
+    String? sort,
+  }) =>
+      ShopsFilter(
+        group: clearGroup ? null : (group ?? this.group),
+        categoryId: clearCategory ? null : (categoryId ?? this.categoryId),
+        city: city ?? this.city,
+        q: q ?? this.q,
+        sort: sort ?? this.sort,
+      );
 
   @override
-  bool operator ==(Object other) => other is ShopsFilter && other.categoryId == categoryId && other.q == q && other.sort == sort;
+  bool operator ==(Object other) =>
+      other is ShopsFilter && other.group == group && other.categoryId == categoryId && other.city == city && other.q == q && other.sort == sort;
 
   @override
-  int get hashCode => Object.hash(categoryId, q, sort);
+  int get hashCode => Object.hash(group, categoryId, city, q, sort);
 }
 
 class ShopsPage extends ConsumerStatefulWidget {
@@ -57,8 +75,11 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
     if (_initialized) return;
     _initialized = true;
     final extra = GoRouterState.of(context).uri.queryParameters;
+    final grp = extra['group'];
     _filter = ShopsFilter(
+      group: (grp != null && grp.isNotEmpty) ? grp : null,
       categoryId: int.tryParse(extra['category_id'] ?? ''),
+      city: extra['city'] ?? '',
       q: extra['q'] ?? '',
       sort: extra['sort'] ?? 'hot',
     );
@@ -96,7 +117,15 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
     final page = _page;
     setState(() => _loadingMore = true);
     try {
-      final result = await ref.read(apiServiceProvider).shops(categoryId: f.categoryId, q: f.q, sort: f.sort, page: page, pageSize: 20);
+      final result = await ref.read(apiServiceProvider).shops(
+            group: f.group,
+            categoryId: f.categoryId,
+            city: f.city,
+            q: f.q,
+            sort: f.sort,
+            page: page,
+            pageSize: 20,
+          );
       if (!mounted || gen != _reqGen) return;
       setState(() {
         if (page == 1) {
@@ -126,53 +155,128 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
   @override
   Widget build(BuildContext context) {
     final filter = _filter;
-    final cats = ref.watch(categoriesProvider).value ?? const <Category>[];
+    final groups = ref.watch(groupsProvider).value ?? const <GroupDef>[];
+    final activeGroup = findGroup(groups, filter.group);
+    final subCats = activeGroup != null ? activeGroup.categories : const <Category>[];
+    final accent = activeGroup != null ? XZColors.forGroup(activeGroup.key, hex: activeGroup.color) : XZColors.primary;
+
     return Scaffold(
       appBar: AppBar(
         title: TextField(
           controller: _search,
-          decoration: const InputDecoration(hintText: '搜索店铺、地址、地区', isDense: true, prefixIcon: Icon(Icons.search, size: 20)),
+          decoration: InputDecoration(
+            hintText: activeGroup == null ? '搜索名称、城市、地区' : '在「${activeGroup.name}」里搜索',
+            isDense: true,
+            prefixIcon: const Icon(Icons.search, size: 20),
+            suffixIcon: _search.text.isEmpty
+                ? null
+                : IconButton(
+                    icon: const Icon(Icons.clear, size: 18),
+                    onPressed: () {
+                      _search.clear();
+                      _setFilter(filter.copyWith(q: ''));
+                    },
+                  ),
+          ),
           textInputAction: TextInputAction.search,
+          onChanged: (_) => setState(() {}),
           onSubmitted: (v) => _setFilter(filter.copyWith(q: v.trim())),
         ),
         actions: [
           IconButton(
-            icon: Icon(Icons.my_location, color: XZColors.primary),
+            icon: Icon(Icons.add_location_alt_outlined, color: accent),
+            tooltip: '添加地点',
+            onPressed: () {
+              final q = filter.group != null ? '?mode=new&group=${filter.group}' : '?mode=new';
+              context.push('/poi-picker$q');
+            },
+          ),
+          IconButton(
+            icon: Icon(Icons.map_outlined, color: accent),
             tooltip: '地图',
-            onPressed: () => context.push('/map'),
+            onPressed: () => context.go('/map'),
           ),
         ],
       ),
       body: Column(
         children: [
+          // Level 1: four boards
           SizedBox(
-            height: 46,
+            height: 44,
             child: ListView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: ChoiceChip(label: const Text('全部'), selected: filter.categoryId == null, onSelected: (_) => _setFilter(filter.copyWith(clearCategory: true))),
+                  child: ChoiceChip(
+                    label: const Text('全部'),
+                    selected: filter.group == null,
+                    onSelected: (_) => _setFilter(filter.copyWith(clearGroup: true, clearCategory: true)),
+                  ),
                 ),
-                for (final c in cats)
+                for (final g in groups)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: ChoiceChip(
-                      label: Text('${c.emoji} ${c.name}'),
-                      selected: filter.categoryId == c.id,
-                      onSelected: (_) => _setFilter(filter.copyWith(categoryId: c.id)),
+                      label: Text('${g.emoji} ${g.name}'),
+                      selected: filter.group == g.key,
+                      selectedColor: XZColors.forGroup(g.key, hex: g.color).withValues(alpha: 0.16),
+                      onSelected: (_) => _setFilter(filter.copyWith(group: g.key, clearCategory: true)),
                     ),
                   ),
               ],
             ),
           ),
+          // Level 2: sub-categories of the active board
+          if (subCats.isNotEmpty)
+            SizedBox(
+              height: 42,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: ChoiceChip(
+                      label: Text('全部${activeGroup!.name}'),
+                      selected: filter.categoryId == null,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => _setFilter(filter.copyWith(clearCategory: true)),
+                    ),
+                  ),
+                  for (final c in subCats)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: ChoiceChip(
+                        label: Text('${c.emoji} ${c.name}'),
+                        selected: filter.categoryId == c.id,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => _setFilter(filter.copyWith(categoryId: c.id)),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          // City filter chip (when navigating from a private city marker or city search)
+          if (filter.city.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+              child: Row(children: [
+                InputChip(
+                  avatar: const Icon(Icons.location_city, size: 15),
+                  label: Text('城市：${filter.city}', style: const TextStyle(fontSize: 12)),
+                  onDeleted: () => _setFilter(filter.copyWith(city: '')),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ]),
+            ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+            padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
             child: Row(children: [
               const Text('排序', style: TextStyle(fontSize: 12, color: Colors.black54)),
               const SizedBox(width: 6),
-              for (final s in const [('hot', '热门'), ('score', '评分'), ('new', '最新'), ('reviews', '点评数')])
+              for (final s in const [('hot', '热门'), ('new', '最新'), ('reviews', '记录数'), ('score', '评分')])
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
                   child: ChoiceChip(
@@ -186,23 +290,34 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
           ),
           Expanded(
             child: _firstLoaded && _items.isEmpty
-                ? EmptyView(text: filter.q.isEmpty ? '还没有店铺，点右上角「写点评」添加第一家' : '没有找到「${filter.q}」相关的店铺', icon: Icons.storefront)
-                : ListView.separated(
-                    controller: _scroll,
-                    itemCount: _items.length + (_hasMore ? 1 : 0) + (_firstLoaded ? 0 : 1),
-                    separatorBuilder: (_, __) => const Divider(height: 1, indent: 110),
-                    itemBuilder: (context, i) {
-                      if (!_firstLoaded) return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
-                      if (i >= _items.length) return const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
-                      final s = _items[i];
-                      return Container(
-                        color: Colors.white,
-                        child: ShopCard(shop: s, onTap: () async {
-                          await context.push('/shops/${s.id}');
-                          _reset();
-                        }),
-                      );
-                    },
+                ? EmptyView(
+                    text: filter.q.isEmpty
+                        ? (activeGroup == null ? '还没有地点，点右上角「+」添加第一处' : '「${activeGroup.name}」里还没有地点，点右上角「+」添加')
+                        : '没有找到「${filter.q}」相关的地点',
+                    icon: XZColors.iconForGroup(filter.group),
+                  )
+                : RefreshIndicator(
+                    onRefresh: _reset,
+                    child: ListView.separated(
+                      controller: _scroll,
+                      itemCount: _items.length + (_hasMore ? 1 : 0) + (_firstLoaded ? 0 : 1),
+                      separatorBuilder: (_, __) => const Divider(height: 1, indent: 110),
+                      itemBuilder: (context, i) {
+                        if (!_firstLoaded) return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
+                        if (i >= _items.length) return const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+                        final s = _items[i];
+                        return Container(
+                          color: Colors.white,
+                          child: ShopCard(
+                            shop: s,
+                            onTap: () async {
+                              await context.push('/shops/${s.id}');
+                              _reset();
+                            },
+                          ),
+                        );
+                      },
+                    ),
                   ),
           ),
         ],

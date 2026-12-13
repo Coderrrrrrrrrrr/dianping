@@ -58,10 +58,17 @@ def seed() -> None:
             _seed_fresh_categories(db)
         else:
             _upgrade_legacy_categories(db)
-        # Ensure every category has a valid group key
+        # Ensure every category has a valid group key and Android-8-compatible emoji
+        compat_emoji = {"🧭": "🎡", "🧰": "🔧", "🛖": "🎪", "🧸": "🎠", "🧺": "📦"}
+        emoji_changed = False
         for c in db.query(Category).all():
             if c.group not in GROUPS:
                 c.group = get_group(c.group)["key"]
+            if c.emoji in compat_emoji:
+                c.emoji = compat_emoji[c.emoji]
+                emoji_changed = True
+        if emoji_changed:
+            bump_categories(db)
         if db.get(SyncVersion, "categories") is None:
             db.add(SyncVersion(scope="categories", version=1))
         if db.get(AISettings, 1) is None:

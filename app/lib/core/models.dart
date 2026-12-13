@@ -56,19 +56,117 @@ class User {
       };
 }
 
+class GroupField {
+  final String key;
+  final String label;
+  final String type; // text | choice
+  final String placeholder;
+  final List<String> options;
+  final bool sensitive;
+
+  const GroupField({
+    required this.key,
+    required this.label,
+    this.type = 'text',
+    this.placeholder = '',
+    this.options = const [],
+    this.sensitive = false,
+  });
+
+  factory GroupField.fromJson(Map<String, dynamic> j) => GroupField(
+        key: (j['key'] ?? '').toString(),
+        label: (j['label'] ?? '').toString(),
+        type: (j['type'] ?? 'text').toString(),
+        placeholder: (j['placeholder'] ?? '').toString(),
+        options: ((j['options'] as List?) ?? const []).map((e) => e.toString()).toList(),
+        sensitive: j['sensitive'] == true,
+      );
+}
+
+class GroupDef {
+  final String key;
+  final String name;
+  final String emoji;
+  final String color;
+  final List<String> dims;
+  final String priceLabel;
+  final String priceHint;
+  final List<String> favoriteLabels;
+  final String defaultVisibility;
+  final String reviewHint;
+  final List<GroupField> fields;
+  final List<Category> categories;
+
+  const GroupDef({
+    required this.key,
+    required this.name,
+    required this.emoji,
+    required this.color,
+    this.dims = const [],
+    this.priceLabel = '人均',
+    this.priceHint = '如 88',
+    this.favoriteLabels = const ['想去', '去过'],
+    this.defaultVisibility = 'public',
+    this.reviewHint = '写下你的真实体验和建议',
+    this.fields = const [],
+    this.categories = const [],
+  });
+
+  String get wantLabel => favoriteLabels.isNotEmpty ? favoriteLabels[0] : '想去';
+  String get beenLabel => favoriteLabels.length > 1 ? favoriteLabels[1] : '去过';
+
+  factory GroupDef.fromJson(Map<String, dynamic> j) => GroupDef(
+        key: (j['key'] ?? 'life').toString(),
+        name: (j['name'] ?? '').toString(),
+        emoji: (j['emoji'] ?? '📍').toString(),
+        color: (j['color'] ?? '#2F86C9').toString(),
+        dims: ((j['dims'] as List?) ?? const []).map((e) => e.toString()).toList(),
+        priceLabel: (j['price_label'] ?? '人均').toString(),
+        priceHint: (j['price_hint'] ?? '').toString(),
+        favoriteLabels: ((j['favorite_labels'] as List?) ?? const ['想去', '去过']).map((e) => e.toString()).toList(),
+        defaultVisibility: (j['default_visibility'] ?? 'public').toString(),
+        reviewHint: (j['review_hint'] ?? '写下你的真实体验和建议').toString(),
+        fields: ((j['fields'] as List?) ?? const []).map((e) => GroupField.fromJson(e as Map<String, dynamic>)).toList(),
+        categories: ((j['categories'] as List?) ?? const []).map((e) => Category.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+}
+
 class Category {
   final int id;
   final String name;
   final String emoji;
   final List<String> dims;
+  final String group;
+  final String groupName;
+  final String color;
+  final String defaultVisibility;
+  final String priceLabel;
+  final List<String> favoriteLabels;
 
-  const Category({required this.id, required this.name, required this.emoji, required this.dims});
+  const Category({
+    required this.id,
+    required this.name,
+    required this.emoji,
+    this.dims = const [],
+    this.group = 'life',
+    this.groupName = '',
+    this.color = '',
+    this.defaultVisibility = 'public',
+    this.priceLabel = '人均',
+    this.favoriteLabels = const ['想去', '去过'],
+  });
 
   factory Category.fromJson(Map<String, dynamic> j) => Category(
         id: j['id'] as int,
         name: j['name'] as String,
         emoji: (j['emoji'] as String?) ?? '📍',
         dims: ((j['dims'] as List?) ?? []).cast<String>(),
+        group: (j['group'] as String?) ?? 'life',
+        groupName: (j['group_name'] as String?) ?? '',
+        color: (j['color'] as String?) ?? '',
+        defaultVisibility: (j['default_visibility'] as String?) ?? 'public',
+        priceLabel: (j['price_label'] as String?) ?? '人均',
+        favoriteLabels: ((j['favorite_labels'] as List?) ?? const ['想去', '去过']).map((e) => e.toString()).toList(),
       );
 }
 
@@ -78,11 +176,15 @@ class Shop {
   final String? cover;
   final String? coverThumb;
   final Category? category;
+  final String group;
+  final String visibility; // public | private
+  final bool isFuzzed; // true when another user's private place
   final String address;
   final String city;
   final String district;
-  final double lat;
-  final double lng;
+  final double? lat;
+  final double? lng;
+  final Map<String, String> meta;
   final double? aiScore;
   final Map<String, dynamic> aiDims;
   final List<String> tags;
@@ -95,9 +197,11 @@ class Shop {
   final List<Map<String, String>> photos;
   final String? favorited; // want | been | null
   final int? myReviewId;
+  final int? createdBy;
+  final bool canEdit;
   final List<String> allTags;
   final List<String>? sharedTags; // similar-shops response
-  final int aiPending; // detail only: reviews still waiting for the AI score
+  final int aiPending;
 
   const Shop({
     required this.id,
@@ -105,11 +209,15 @@ class Shop {
     this.cover,
     this.coverThumb,
     this.category,
+    this.group = 'life',
+    this.visibility = 'public',
+    this.isFuzzed = false,
     this.address = '',
     this.city = '',
     this.district = '',
-    this.lat = 0,
-    this.lng = 0,
+    this.lat,
+    this.lng,
+    this.meta = const {},
     this.aiScore,
     this.aiDims = const {},
     this.tags = const [],
@@ -121,24 +229,35 @@ class Shop {
     this.photos = const [],
     this.favorited,
     this.myReviewId,
+    this.createdBy,
+    this.canEdit = false,
     this.allTags = const [],
     this.sharedTags,
     this.aiPending = 0,
   });
 
+  bool get isPrivate => visibility == 'private';
+  bool get hasCoords => !isFuzzed && lat != null && lng != null && (lat! != 0 || lng! != 0);
+
   factory Shop.fromJson(Map<String, dynamic> j) {
     final dims = (j['ai_dims'] as Map?) ?? const {};
+    final rawMeta = (j['meta'] as Map?) ?? const {};
+    final cat = j['category'] == null ? null : Category.fromJson(j['category'] as Map<String, dynamic>);
     return Shop(
       id: j['id'] as int,
       name: j['name'] as String,
       cover: j['cover'] as String?,
       coverThumb: j['cover_thumb'] as String?,
-      category: j['category'] == null ? null : Category.fromJson(j['category'] as Map<String, dynamic>),
+      category: cat,
+      group: (j['group'] as String?) ?? cat?.group ?? 'life',
+      visibility: (j['visibility'] as String?) ?? 'public',
+      isFuzzed: j['is_fuzzed'] == true,
       address: (j['address'] as String?) ?? '',
       city: (j['city'] as String?) ?? '',
       district: (j['district'] as String?) ?? '',
-      lat: ((j['lat'] as num?) ?? 0).toDouble(),
-      lng: ((j['lng'] as num?) ?? 0).toDouble(),
+      lat: (j['lat'] as num?)?.toDouble(),
+      lng: (j['lng'] as num?)?.toDouble(),
+      meta: rawMeta.map((k, v) => MapEntry(k.toString(), (v ?? '').toString())),
       aiScore: (j['ai_score'] as num?)?.toDouble(),
       aiDims: dims.map((k, v) => MapEntry(k.toString(), v)),
       tags: ((j['tags'] as List?) ?? []).cast<String>(),
@@ -152,6 +271,8 @@ class Shop {
           .toList(),
       favorited: j['favorited'] as String?,
       myReviewId: j['my_review_id'] as int?,
+      createdBy: j['created_by'] as int?,
+      canEdit: j['can_edit'] == true,
       allTags: ((j['all_tags'] as List?) ?? []).cast<String>(),
       sharedTags: (j['shared_tags'] as List?)?.cast<String>(),
       aiPending: (j['ai_pending'] as int?) ?? 0,
@@ -164,11 +285,15 @@ class Shop {
         cover: cover,
         coverThumb: coverThumb,
         category: category,
+        group: group,
+        visibility: visibility,
+        isFuzzed: isFuzzed,
         address: address,
         city: city,
         district: district,
         lat: lat,
         lng: lng,
+        meta: meta,
         aiScore: aiScore,
         aiDims: aiDims,
         tags: tags,
@@ -180,6 +305,8 @@ class Shop {
         photos: photos,
         favorited: favorited,
         myReviewId: myReviewId,
+        createdBy: createdBy,
+        canEdit: canEdit,
         allTags: allTags,
         sharedTags: sharedTags,
         aiPending: aiPending,
@@ -187,35 +314,69 @@ class Shop {
 }
 
 class MapMarker {
+  final String kind; // place | private_city | city_bubble
   final int id;
   final String name;
   final double lat;
   final double lng;
   final double? aiScore;
   final int reviewCount;
+  final String city;
   final String district;
   final String address;
+  final String visibility;
+  final bool isFuzzed;
+  final String group;
+  final String color;
+  final int count;
+  final List<String> products;
+  final List<int> shopIds;
+  final Category? category;
 
   const MapMarker({
+    this.kind = 'place',
     required this.id,
     required this.name,
     required this.lat,
     required this.lng,
     this.aiScore,
     this.reviewCount = 0,
+    this.city = '',
     this.district = '',
     this.address = '',
+    this.visibility = 'public',
+    this.isFuzzed = false,
+    this.group = 'life',
+    this.color = '',
+    this.count = 1,
+    this.products = const [],
+    this.shopIds = const [],
+    this.category,
   });
 
+  bool get isPrivateCity => kind == 'private_city';
+  bool get isPrivate => visibility == 'private';
+  String get markerKey => isPrivateCity ? 'priv:$city' : 'place:$id';
+
   factory MapMarker.fromJson(Map<String, dynamic> j) => MapMarker(
-        id: j['id'] as int,
-        name: j['name'] as String,
+        kind: (j['kind'] as String?) ?? 'place',
+        id: (j['id'] as int?) ?? 0,
+        name: (j['name'] as String?) ?? '',
         lat: ((j['lat'] as num?) ?? 0).toDouble(),
         lng: ((j['lng'] as num?) ?? 0).toDouble(),
         aiScore: (j['ai_score'] as num?)?.toDouble(),
         reviewCount: (j['review_count'] as int?) ?? 0,
+        city: (j['city'] as String?) ?? '',
         district: (j['district'] as String?) ?? '',
         address: (j['address'] as String?) ?? '',
+        visibility: (j['visibility'] as String?) ?? 'public',
+        isFuzzed: j['is_fuzzed'] == true,
+        group: (j['group'] as String?) ?? 'life',
+        color: (j['color'] as String?) ?? '',
+        count: (j['count'] as int?) ?? 1,
+        products: ((j['products'] as List?) ?? const []).map((e) => e.toString()).toList(),
+        shopIds: ((j['shop_ids'] as List?) ?? const []).map((e) => (e as num).toInt()).toList(),
+        category: j['category'] == null ? null : Category.fromJson(j['category'] as Map<String, dynamic>),
       );
 }
 

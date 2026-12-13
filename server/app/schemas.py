@@ -163,9 +163,20 @@ def shop_detail(
 
 
 def review(r: Review, viewer_id: int | None, liked: bool) -> dict:
+    shop_obj = None
+    if r.shop:
+        g = group_of(r.shop.category)
+        shop_obj = {
+            "id": r.shop.id,
+            "name": r.shop.name,
+            "group": g["key"],
+            "price_label": g["price_label"],
+            "visibility": r.shop.visibility or "public",
+            "is_fuzzed": not can_see_full(r.shop, viewer_id),
+        }
     return {
         "id": r.id,
-        "shop": {"id": r.shop.id, "name": r.shop.name} if r.shop else None,
+        "shop": shop_obj,
         "author": user_public(r.author),
         "content": r.content,
         "price_per_person": r.price_per_person,

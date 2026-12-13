@@ -81,7 +81,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                   const SizedBox(height: 14),
                   const Text('小众点评', textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: XZColors.ink)),
                   const SizedBox(height: 4),
-                  Text('朋友之间的真实探店 · AI 帮你打分', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey.shade600, fontSize: 13)),
+                  Text('吃喝 · 玩乐 · 溯源 · 实用', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey.shade600, fontSize: 13)),
                   const SizedBox(height: 26),
                   SegmentedButton<bool>(
                     segments: const [

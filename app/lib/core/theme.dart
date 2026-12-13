@@ -7,6 +7,84 @@ class XZColors {
   static const accent = Color(0xFFFFB703);
   static const bg = Color(0xFFF7F7F8);
   static const ink = Color(0xFF1F2430);
+  // Board theme colors (mirror server/app/groups.py)
+  static const food = Color(0xFFF0623A);
+  static const play = Color(0xFF2E9E6B);
+  static const source = Color(0xFF8E6BD6);
+  static const life = Color(0xFF2F86C9);
+  static const privateSoft = Color(0xFFF3EEFD);
+  static const privateInk = Color(0xFF6B46C1);
+
+  static Color parseHex(String? hex, {Color fallback = primary}) {
+    if (hex == null || hex.isEmpty) return fallback;
+    final clean = hex.replaceFirst('#', '').trim();
+    if (clean.length == 6) {
+      final v = int.tryParse('FF$clean', radix: 16);
+      if (v != null) return Color(v);
+    }
+    return fallback;
+  }
+
+  static Color forGroup(String? group, {String? hex}) {
+    if (hex != null && hex.isNotEmpty) return parseHex(hex, fallback: forGroup(group));
+    switch (group) {
+      case 'food':
+        return food;
+      case 'play':
+        return play;
+      case 'source':
+        return source;
+      case 'life':
+        return life;
+      default:
+        return primary;
+    }
+  }
+
+  static IconData iconForGroup(String? group) {
+    switch (group) {
+      case 'food':
+        return Icons.restaurant_outlined;
+      case 'play':
+        return Icons.explore_outlined;
+      case 'source':
+        return Icons.eco_outlined;
+      case 'life':
+        return Icons.handyman_outlined;
+      default:
+        return Icons.place_outlined;
+    }
+  }
+
+  static String emojiForGroup(String? group) {
+    switch (group) {
+      case 'food':
+        return '🍽️';
+      case 'play':
+        return '🎡';
+      case 'source':
+        return '🌿';
+      case 'life':
+        return '🔧';
+      default:
+        return '📍';
+    }
+  }
+
+  static String nameForGroup(String? group) {
+    switch (group) {
+      case 'food':
+        return '吃喝';
+      case 'play':
+        return '玩乐';
+      case 'source':
+        return '溯源';
+      case 'life':
+        return '实用';
+      default:
+        return '地点';
+    }
+  }
 }
 
 ThemeData buildTheme() {

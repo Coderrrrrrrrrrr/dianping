@@ -56,16 +56,24 @@ class ApiService {
     await _dio.post('/api/auth/change-password', data: {'old_password': oldPassword, 'new_password': newPassword});
   }
 
-  // ---- categories ----
-  Future<List<Category>> categories() async {
-    final r = await _dio.get('/api/categories');
+  // ---- groups & categories ----
+  Future<List<GroupDef>> groups() async {
+    final r = await _dio.get('/api/groups');
+    final j = r.data as Map<String, dynamic>;
+    return ((j['groups'] as List?) ?? const []).map((e) => GroupDef.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<List<Category>> categories({String? group}) async {
+    final r = await _dio.get('/api/categories', queryParameters: {if (group != null && group.isNotEmpty) 'group': group});
     return (r.data as List).map((e) => Category.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   // ---- shops ----
   Future<Paged<Shop>> shops({
+    String? group,
     int? categoryId,
     String? q,
+    String? city,
     String sort = 'hot',
     double? lat,
     double? lng,
@@ -73,8 +81,10 @@ class ApiService {
     int pageSize = 20,
   }) async {
     final r = await _dio.get('/api/shops', queryParameters: {
+      if (group != null && group.isNotEmpty) 'group': group,
       if (categoryId != null) 'category_id': categoryId,
       if (q != null && q.isNotEmpty) 'q': q,
+      if (city != null && city.isNotEmpty) 'city': city,
       'sort': sort,
       if (lat != null) 'lat': lat,
       if (lng != null) 'lng': lng,
@@ -84,13 +94,20 @@ class ApiService {
     return Paged.fromJson(r.data as Map<String, dynamic>, (j) => Shop.fromJson(j));
   }
 
-  Future<List<Shop>> hotShops({int? categoryId, int limit = 10}) async {
-    final r = await _dio.get('/api/shops/hot', queryParameters: {'limit': limit, if (categoryId != null) 'category_id': categoryId});
+  Future<List<Shop>> hotShops({String? group, int? categoryId, int limit = 10}) async {
+    final r = await _dio.get('/api/shops/hot', queryParameters: {
+      'limit': limit,
+      if (group != null && group.isNotEmpty) 'group': group,
+      if (categoryId != null) 'category_id': categoryId,
+    });
     return (r.data as List).map((e) => Shop.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  Future<List<MapMarker>> mapMarkers() async {
-    final r = await _dio.get('/api/shops/map');
+  Future<List<MapMarker>> mapMarkers({String? group, int? categoryId}) async {
+    final r = await _dio.get('/api/shops/map', queryParameters: {
+      if (group != null && group.isNotEmpty) 'group': group,
+      if (categoryId != null) 'category_id': categoryId,
+    });
     return (r.data as List).map((e) => MapMarker.fromJson(e as Map<String, dynamic>)).toList();
   }
 
@@ -115,6 +132,9 @@ class ApiService {
     double lng = 0,
     String? baiduUid,
     String phone = '',
+    String businessHours = '',
+    String? visibility,
+    Map<String, String>? meta,
   }) async {
     final r = await _dio.post('/api/shops', data: {
       'name': name,
@@ -126,13 +146,37 @@ class ApiService {
       'lng': lng,
       'baidu_uid': baiduUid,
       'phone': phone,
+      'business_hours': businessHours,
+      if (visibility != null) 'visibility': visibility,
+      if (meta != null) 'meta': meta,
     });
     final j = r.data as Map<String, dynamic>;
     return (Shop.fromJson(j['shop'] as Map<String, dynamic>), j['existing'] == true);
   }
 
-  Future<void> updateShop(int id, {required String name, required int categoryId, String address = '', String phone = '', String businessHours = ''}) async {
-    await _dio.put('/api/shops/$id', data: {'name': name, 'category_id': categoryId, 'address': address, 'phone': phone, 'business_hours': businessHours});
+  Future<void> updateShop(
+    int id, {
+    required String name,
+    required int categoryId,
+    String address = '',
+    String? city,
+    String? district,
+    String phone = '',
+    String businessHours = '',
+    String? visibility,
+    Map<String, String>? meta,
+  }) async {
+    await _dio.put('/api/shops/$id', data: {
+      'name': name,
+      'category_id': categoryId,
+      'address': address,
+      if (city != null) 'city': city,
+      if (district != null) 'district': district,
+      'phone': phone,
+      'business_hours': businessHours,
+      if (visibility != null) 'visibility': visibility,
+      if (meta != null) 'meta': meta,
+    });
   }
 
   Future<List<Map<String, String>>> uploadShopPhotos(int shopId, List<String> paths) async {
@@ -147,8 +191,11 @@ class ApiService {
     return Paged.fromJson(r.data as Map<String, dynamic>, (j) => Review.fromJson(j));
   }
 
-  Future<List<Review>> latestReviews({int limit = 10}) async {
-    final r = await _dio.get('/api/reviews/latest', queryParameters: {'limit': limit});
+  Future<List<Review>> latestReviews({String? group, int limit = 10}) async {
+    final r = await _dio.get('/api/reviews/latest', queryParameters: {
+      'limit': limit,
+      if (group != null && group.isNotEmpty) 'group': group,
+    });
     return (r.data as List).map((e) => Review.fromJson(e as Map<String, dynamic>)).toList();
   }
 
@@ -196,8 +243,12 @@ class ApiService {
     return (r.data as Map<String, dynamic>)['favorited'] as String?;
   }
 
-  Future<Paged<Shop>> favorites(String kind) async {
-    final r = await _dio.get('/api/me/favorites', queryParameters: {'kind': kind, 'page_size': 100});
+  Future<Paged<Shop>> favorites(String kind, {String? group}) async {
+    final r = await _dio.get('/api/me/favorites', queryParameters: {
+      'kind': kind,
+      if (group != null && group.isNotEmpty) 'group': group,
+      'page_size': 100,
+    });
     return Paged.fromJson(r.data as Map<String, dynamic>, (j) => Shop.fromJson(j));
   }
 
@@ -241,47 +292,74 @@ final apiServiceProvider = Provider<ApiService>((ref) => ApiService(ref.watch(ap
 
 // ---------------- read providers ----------------
 
+final groupsProvider = FutureProvider<List<GroupDef>>((ref) => ref.watch(apiServiceProvider).groups());
 final categoriesProvider = FutureProvider<List<Category>>((ref) => ref.watch(apiServiceProvider).categories());
 
+GroupDef? findGroup(List<GroupDef>? groups, String? key) {
+  if (groups == null || key == null) return null;
+  for (final g in groups) {
+    if (g.key == key) return g;
+  }
+  return null;
+}
+
 class ShopQuery {
+  final String? group;
   final int? categoryId;
   final String q;
+  final String city;
   final String sort;
   final int page;
-  const ShopQuery({this.categoryId, this.q = '', this.sort = 'hot', this.page = 1});
-  ShopQuery copyWith({int? categoryId, bool clearCategory = false, String? q, String? sort, int? page}) => ShopQuery(
+  const ShopQuery({this.group, this.categoryId, this.q = '', this.city = '', this.sort = 'hot', this.page = 1});
+  ShopQuery copyWith({
+    String? group,
+    bool clearGroup = false,
+    int? categoryId,
+    bool clearCategory = false,
+    String? q,
+    String? city,
+    String? sort,
+    int? page,
+  }) =>
+      ShopQuery(
+        group: clearGroup ? null : (group ?? this.group),
         categoryId: clearCategory ? null : (categoryId ?? this.categoryId),
         q: q ?? this.q,
+        city: city ?? this.city,
         sort: sort ?? this.sort,
         page: page ?? this.page,
       );
 
   @override
-  bool operator ==(Object other) => other is ShopQuery && other.categoryId == categoryId && other.q == q && other.sort == sort && other.page == page;
+  bool operator ==(Object other) =>
+      other is ShopQuery && other.group == group && other.categoryId == categoryId && other.q == q && other.city == city && other.sort == sort && other.page == page;
   @override
-  int get hashCode => Object.hash(categoryId, q, sort, page);
+  int get hashCode => Object.hash(group, categoryId, q, city, sort, page);
 }
 
 final shopsProvider = FutureProvider.autoDispose.family<Paged<Shop>, ShopQuery>((ref, query) => ref.watch(apiServiceProvider).shops(
+      group: query.group,
       categoryId: query.categoryId,
       q: query.q,
+      city: query.city,
       sort: query.sort,
       page: query.page,
     ));
 
-/// categoryId 0 = all categories.
-final hotShopsProvider = FutureProvider.autoDispose.family<List<Shop>, int>((ref, categoryId) => ref.watch(apiServiceProvider).hotShops(categoryId: categoryId == 0 ? null : categoryId));
-final latestReviewsProvider = FutureProvider.autoDispose<List<Review>>((ref) => ref.watch(apiServiceProvider).latestReviews());
-final mapMarkersProvider = FutureProvider.autoDispose<List<MapMarker>>((ref) => ref.watch(apiServiceProvider).mapMarkers());
+/// group == null means all boards.
+final hotShopsProvider = FutureProvider.autoDispose.family<List<Shop>, String?>((ref, group) => ref.watch(apiServiceProvider).hotShops(group: group));
+final latestReviewsProvider = FutureProvider.autoDispose.family<List<Review>, String?>((ref, group) => ref.watch(apiServiceProvider).latestReviews(group: group));
+final mapMarkersProvider = FutureProvider.autoDispose.family<List<MapMarker>, String?>((ref, group) => ref.watch(apiServiceProvider).mapMarkers(group: group));
 final shopDetailProvider = FutureProvider.autoDispose.family<Shop, int>((ref, id) => ref.watch(apiServiceProvider).shopDetail(id));
 final shopReviewsProvider = FutureProvider.autoDispose.family<Paged<Review>, (int, int)>((ref, key) => ref.watch(apiServiceProvider).shopReviews(key.$1, page: key.$2));
 final similarProvider = FutureProvider.autoDispose.family<List<Shop>, int>((ref, id) => ref.watch(apiServiceProvider).similarShops(id));
+
 // ---- auth-scoped providers: return empty data while logged out (never fire anonymous requests) ----
 Map<String, dynamic> _emptyNotifications() => {"items": [], "unread_count": 0, "total": 0, "page": 1, "page_size": 30, "has_more": false};
 
-final favoritesProvider = FutureProvider.autoDispose.family<Paged<Shop>, String>((ref, kind) async {
+final favoritesProvider = FutureProvider.autoDispose.family<Paged<Shop>, (String, String?)>((ref, key) async {
   if (!ref.watch(authControllerProvider).isLoggedIn) return const Paged(items: [], total: 0, page: 1, pageSize: 50, hasMore: false);
-  return ref.watch(apiServiceProvider).favorites(kind);
+  return ref.watch(apiServiceProvider).favorites(key.$1, group: key.$2);
 });
 final myReviewsProvider = FutureProvider.autoDispose.family<Paged<Review>, int>((ref, page) async {
   if (!ref.watch(authControllerProvider).isLoggedIn) return const Paged(items: [], total: 0, page: 1, pageSize: 20, hasMore: false);

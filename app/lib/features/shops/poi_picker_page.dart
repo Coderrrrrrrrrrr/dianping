@@ -3,18 +3,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/api.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import 'shop_source.dart';
 
-/// Pick an existing shop (server search) or a Baidu POI (to create it) before writing a review.
+/// Pick an existing place (server search) or a Baidu POI (to create it) before writing a review.
 /// Baidu returns city aggregates for nationwide brand queries, so a city is always sent.
 class PoiPickerPage extends ConsumerStatefulWidget {
   final String mode; // review | new
-  const PoiPickerPage({super.key, required this.mode});
+  final String? initialGroup;
+  const PoiPickerPage({super.key, required this.mode, this.initialGroup});
 
   @override
   ConsumerState<PoiPickerPage> createState() => _PoiPickerPageState();
@@ -34,7 +34,7 @@ class _PoiPickerPageState extends ConsumerState<PoiPickerPage> {
   void initState() {
     super.initState();
     SharedPreferences.getInstance().then((p) {
-      if (mounted) _city.text = p.getString('xz_city') ?? '北京';
+      if (mounted) _city.text = p.getString('xz_city') ?? '昆明';
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
   }
@@ -46,6 +46,8 @@ class _PoiPickerPageState extends ConsumerState<PoiPickerPage> {
     _focus.dispose();
     super.dispose();
   }
+
+  String _groupSuffix() => (widget.initialGroup != null && widget.initialGroup!.isNotEmpty) ? '&group=${Uri.encodeComponent(widget.initialGroup!)}' : '';
 
   Future<void> _searchNow() async {
     final q = _search.text.trim();
@@ -61,7 +63,7 @@ class _PoiPickerPageState extends ConsumerState<PoiPickerPage> {
       _queriedCity = city;
     });
     final api = ref.read(apiServiceProvider);
-    final empty = const Paged<Shop>(items: [], total: 0, page: 1, pageSize: 20, hasMore: false);
+    const empty = Paged<Shop>(items: [], total: 0, page: 1, pageSize: 20, hasMore: false);
     final results = await Future.wait([
       api.shops(q: q, pageSize: 20).catchError((e) => empty),
       api.searchPoi(q, city: city.isEmpty ? null : city).catchError((e) => <Poi>[]),
@@ -71,7 +73,7 @@ class _PoiPickerPageState extends ConsumerState<PoiPickerPage> {
       _shops = (results[0] as Paged<Shop>).items;
       _pois = results[1] as List<Poi>;
       _searching = false;
-      if (_shops.isEmpty && _pois.isEmpty) _error = '没有找到相关地点。换个关键词或城市再试，或点下方「手动录入店铺信息」';
+      if (_shops.isEmpty && _pois.isEmpty) _error = '没有找到相关地点。换个关键词或城市再试，或点下方「手动录入地点信息」';
     });
   }
 
@@ -86,7 +88,7 @@ class _PoiPickerPageState extends ConsumerState<PoiPickerPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(widget.mode == 'review' ? '点评哪家店？' : '查找店铺')),
+      appBar: AppBar(title: Text(widget.mode == 'review' ? '记录哪个地点？' : '添加 / 查找地点')),
       body: Column(
         children: [
           Padding(
@@ -108,7 +110,7 @@ class _PoiPickerPageState extends ConsumerState<PoiPickerPage> {
                   focusNode: _focus,
                   textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
-                    hintText: '店名，例如「老王牛肉面」',
+                    hintText: '馆子、露营地、产地或货源名',
                     prefixIcon: const Icon(Icons.search),
                     suffixIcon: _search.text.isEmpty
                         ? null
@@ -127,7 +129,7 @@ class _PoiPickerPageState extends ConsumerState<PoiPickerPage> {
                 child: OutlinedButton.icon(
                   icon: const Icon(Icons.my_location, size: 18),
                   label: const Text('当前位置新建', style: TextStyle(fontSize: 13)),
-                  onPressed: () => context.push('/shops/new?autolocate=1&mode=${widget.mode}'),
+                  onPressed: () => context.push('/shops/new?autolocate=1&mode=${widget.mode}${_groupSuffix()}'),
                 ),
               ),
               const SizedBox(width: 8),
@@ -137,7 +139,7 @@ class _PoiPickerPageState extends ConsumerState<PoiPickerPage> {
                   label: const Text('分享链接导入', style: TextStyle(fontSize: 13)),
                   onPressed: () async {
                     final p = await promptShareLink(context, ref.read(apiServiceProvider));
-                    if (p != null && mounted) context.push('/shops/new?${queryFromPrefill(p, mode: widget.mode)}');
+                    if (p != null && mounted) context.push('/shops/new?${queryFromPrefill(p, mode: widget.mode)}${_groupSuffix()}');
                   },
                 ),
               ),
@@ -151,28 +153,28 @@ class _PoiPickerPageState extends ConsumerState<PoiPickerPage> {
                         const SizedBox(height: 40),
                         const Padding(
                           padding: EdgeInsets.symmetric(horizontal: 32),
-                          child: EmptyView(text: '输入店名搜索：先在小众点评里找，找不到再用百度地图的地点新建', icon: Icons.search),
+                          child: EmptyView(text: '输入名称搜索：先在小众点评里找，找不到可用百度地图地点、当前位置或手动录入新建', icon: Icons.search),
                         ),
                         Padding(
                           padding: const EdgeInsets.all(24),
                           child: OutlinedButton.icon(
                             icon: const Icon(Icons.edit_outlined),
-                            label: const Text('手动录入店铺信息'),
-                            onPressed: () => context.push('/shops/new?mode=${widget.mode}'),
+                            label: const Text('手动录入地点信息'),
+                            onPressed: () => context.push('/shops/new?mode=${widget.mode}${_groupSuffix()}'),
                           ),
                         ),
                       ])
                     : ListView(
                         children: [
                           if (_shops.isNotEmpty) ...[
-                            const SectionTitle(title: '已有店铺', trailing: Text('直接点评')),
+                            const SectionTitle(title: '已有地点', trailing: Text('直接进入')),
                             Container(
                               color: Colors.white,
                               child: Column(children: [for (final s in _shops) ShopCard(shop: s, onTap: () => _openReview(s.id))]),
                             ),
                           ],
                           if (_pois.isNotEmpty) ...[
-                            SectionTitle(title: '百度地图地点${_queriedCity == null ? '' : ' · $_queriedCity'}', trailing: const Text('选中后新建店铺')),
+                            SectionTitle(title: '百度地图地点${_queriedCity == null ? '' : ' · $_queriedCity'}', trailing: const Text('选中后新建地点')),
                             Container(
                               color: Colors.white,
                               child: Column(
@@ -188,7 +190,9 @@ class _PoiPickerPageState extends ConsumerState<PoiPickerPage> {
                                         style: const TextStyle(fontSize: 12),
                                       ),
                                       trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-                                      onTap: () => context.push('/shops/new?name=${Uri.encodeComponent(p.name)}&address=${Uri.encodeComponent(p.address)}&city=${Uri.encodeComponent(p.city)}&district=${Uri.encodeComponent(p.district)}&lat=${p.lat ?? ''}&lng=${p.lng ?? ''}&uid=${Uri.encodeComponent(p.uid ?? '')}&phone=${Uri.encodeComponent(p.phone ?? '')}&mode=${widget.mode}'),
+                                      onTap: () => context.push(
+                                        '/shops/new?name=${Uri.encodeComponent(p.name)}&address=${Uri.encodeComponent(p.address)}&city=${Uri.encodeComponent(p.city)}&district=${Uri.encodeComponent(p.district)}&lat=${p.lat ?? ''}&lng=${p.lng ?? ''}&uid=${Uri.encodeComponent(p.uid ?? '')}&phone=${Uri.encodeComponent(p.phone ?? '')}&mode=${widget.mode}${_groupSuffix()}',
+                                      ),
                                     ),
                                 ],
                               ),

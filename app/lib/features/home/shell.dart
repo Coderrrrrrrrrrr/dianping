@@ -13,7 +13,7 @@ class ShellScaffold extends ConsumerWidget {
   static const _tabs = [
     (path: '/home', label: '首页', icon: Icons.home_outlined, active: Icons.home),
     (path: '/map', label: '地图', icon: Icons.map_outlined, active: Icons.map),
-    (path: '/favorites', label: '想去', icon: Icons.bookmark_border, active: Icons.bookmark),
+    (path: '/favorites', label: '清单', icon: Icons.bookmark_border, active: Icons.bookmark),
     (path: '/messages', label: '消息', icon: Icons.notifications_none, active: Icons.notifications),
     (path: '/me', label: '我的', icon: Icons.person_outline, active: Icons.person),
   ];

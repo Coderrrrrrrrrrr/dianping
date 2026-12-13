@@ -8,18 +8,16 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/api.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
-import '../../core/router.dart';
 import '../../core/theme.dart';
-import '../../core/utils.dart';
 import '../../core/widgets.dart';
 
-/// Write (or edit) a review for a shop. Text + optional price + up to 9 photos; the AI score arrives a few seconds later.
+/// Write (or edit) a review / note for a place. Text + optional price + up to 9 photos.
 class WriteReviewPage extends ConsumerStatefulWidget {
   final int shopId;
   final int? reviewId;
   final String initialContent;
   final double? initialPrice;
-  final bool fromNewShop; // opened right after creating the shop from the picker
+  final bool fromNewShop; // opened right after creating the place from the picker
   const WriteReviewPage({super.key, required this.shopId, this.reviewId, this.initialContent = '', this.initialPrice, this.fromNewShop = false});
 
   @override
@@ -32,7 +30,7 @@ class _WriteReviewPageState extends ConsumerState<WriteReviewPage> {
   final _photos = <String>[];
   bool _submitting = false;
   double _uploadProgress = 0;
-  String? _shopName;
+  Shop? _shop;
 
   @override
   void initState() {
@@ -40,7 +38,7 @@ class _WriteReviewPageState extends ConsumerState<WriteReviewPage> {
     _content.text = widget.initialContent;
     if (widget.initialPrice != null) _price.text = widget.initialPrice!.toStringAsFixed(0);
     ref.read(apiServiceProvider).shopDetail(widget.shopId).then((s) {
-      if (mounted) setState(() => _shopName = s.name);
+      if (mounted) setState(() => _shop = s);
     }).catchError((_) {});
   }
 
@@ -84,9 +82,8 @@ class _WriteReviewPageState extends ConsumerState<WriteReviewPage> {
       ref.invalidate(latestReviewsProvider);
       ref.invalidate(myReviewsProvider(1));
       if (!mounted) return;
-      toast(context, '发布成功！AI 正在打分，几秒后刷新可见');
+      toast(context, widget.reviewId != null ? '已保存修改' : '发布成功！');
       if (widget.fromNewShop) {
-        // stack is [..., picker, this page]: drop the picker too and land on the new shop
         final router = GoRouter.of(context);
         router.pop();
         router.pushReplacement('/shops/${widget.shopId}');
@@ -102,15 +99,22 @@ class _WriteReviewPageState extends ConsumerState<WriteReviewPage> {
 
   @override
   Widget build(BuildContext context) {
+    final groups = ref.watch(groupsProvider).value ?? const <GroupDef>[];
+    final grp = findGroup(groups, _shop?.group);
+    final accent = _shop != null ? XZColors.forGroup(_shop!.group, hex: _shop!.category?.color ?? grp?.color) : XZColors.primary;
+    final priceLabel = grp?.priceLabel ?? _shop?.category?.priceLabel ?? '人均';
+    final priceHint = grp?.priceHint ?? '如 88';
+    final reviewHint = grp?.reviewHint ?? '写下你的真实体验、亮点或避坑提醒';
+
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.reviewId != null ? '编辑点评' : '写点评'),
+        title: Text(widget.reviewId != null ? '编辑记录' : '写点评 / 记录'),
         actions: [
           if (widget.reviewId != null)
             IconButton(
               icon: const Icon(Icons.delete_outline),
               onPressed: () async {
-                if (await confirm(context, title: '删除这条点评？', message: '删除后无法恢复。', ok: '删除')) {
+                if (await confirm(context, title: '删除这条记录？', message: '删除后无法恢复。', ok: '删除')) {
                   try {
                     await ref.read(apiServiceProvider).deleteReview(widget.reviewId!);
                     invalidateShops(ref);
@@ -130,16 +134,34 @@ class _WriteReviewPageState extends ConsumerState<WriteReviewPage> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Container(
             padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: XZColors.soft, borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(color: accent.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(12)),
             child: Row(children: [
-              const Icon(Icons.storefront, color: XZColors.primary),
+              Icon(XZColors.iconForGroup(_shop?.group), color: accent),
               const SizedBox(width: 8),
-              Expanded(child: Text(_shopName ?? '加载店铺…', style: const TextStyle(fontWeight: FontWeight.w600))),
-              TextButton(onPressed: () => context.pushReplacement('/poi-picker?mode=review'), child: const Text('换一家')),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Flexible(
+                      child: Text(_shop?.name ?? '加载地点…', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                    if (_shop?.isPrivate == true) ...[
+                      const SizedBox(width: 6),
+                      const Icon(Icons.lock_outline, size: 14, color: XZColors.privateInk),
+                    ],
+                  ]),
+                  if (_shop?.category != null)
+                    Text('${_shop!.category!.emoji} ${_shop!.category!.name}', style: TextStyle(fontSize: 11.5, color: accent)),
+                ]),
+              ),
+              TextButton(
+                onPressed: () => context.pushReplacement('/poi-picker?mode=review'),
+                style: TextButton.styleFrom(foregroundColor: accent),
+                child: const Text('换一处'),
+              ),
             ]),
           ),
           const SizedBox(height: 14),
-          const Text('你的体验', style: TextStyle(fontWeight: FontWeight.w600)),
+          const Text('你的体验与记录', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
           TextField(
             controller: _content,
@@ -147,26 +169,39 @@ class _WriteReviewPageState extends ConsumerState<WriteReviewPage> {
             minLines: 6,
             maxLength: 2000,
             decoration: InputDecoration(
-              hintText: '吃了什么、环境如何、服务怎么样、值不值……\n不用打分，AI 会根据你的描述按口味/环境/服务/性价比打分。',
+              hintText: '$reviewHint……',
               alignLabelWithHint: true,
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
             ),
           ),
-          const SizedBox(height: 6),
+          if (_shop?.isPrivate == true)
+            Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(color: XZColors.privateSoft, borderRadius: BorderRadius.circular(10)),
+              child: const Row(children: [
+                Icon(Icons.lock_outline, size: 15, color: XZColors.privateInk),
+                SizedBox(width: 6),
+                Expanded(
+                  child: Text('这是私密地点：点评正文对好友可见，请勿在正文中写出门牌号或联系方式。', style: TextStyle(fontSize: 12, color: XZColors.privateInk)),
+                ),
+              ]),
+            ),
+          const SizedBox(height: 4),
           Row(children: [
-            const Text('人均（选填）', style: TextStyle(fontWeight: FontWeight.w600)),
-            const SizedBox(width: 10),
+            Text('$priceLabel（选填）', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+            const SizedBox(width: 8),
             SizedBox(
-              width: 110,
+              width: 125,
               child: TextField(
                 controller: _price,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(hintText: '如 88', isDense: true, prefixText: '¥ '),
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(hintText: priceHint, isDense: true, prefixText: '¥ '),
               ),
             ),
             const Spacer(),
             Text('${_photos.length}/9', style: const TextStyle(color: Colors.grey, fontSize: 12)),
-            TextButton.icon(onPressed: _pickPhotos, icon: const Icon(Icons.add_photo_alternate_outlined, size: 18), label: const Text('添加图片')),
+            TextButton.icon(onPressed: _pickPhotos, icon: const Icon(Icons.add_photo_alternate_outlined, size: 18), label: const Text('加图')),
           ]),
           if (_photos.isNotEmpty)
             GridView.count(
@@ -196,16 +231,15 @@ class _WriteReviewPageState extends ConsumerState<WriteReviewPage> {
           const SizedBox(height: 18),
           FilledButton(
             onPressed: _submitting ? null : _submit,
+            style: FilledButton.styleFrom(backgroundColor: accent),
             child: _submitting
                 ? Row(mainAxisSize: MainAxisSize.min, children: [
                     const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
                     const SizedBox(width: 10),
                     Text(_photos.isNotEmpty && _uploadProgress > 0 ? '上传图片中…' : '发布中…'),
                   ])
-                : Text(widget.reviewId != null ? '保存' : '发布点评'),
+                : Text(widget.reviewId != null ? '保存' : '发布'),
           ),
-          const SizedBox(height: 10),
-          const Text('提示：发布后 AI 会在几秒内给出分数；如果分数不合理，管理员可以在后台调整评分规则并重新打分。', style: TextStyle(fontSize: 12, color: Colors.black45)),
         ]),
       ),
     );

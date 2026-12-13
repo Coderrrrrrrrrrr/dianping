@@ -1,23 +1,41 @@
 # 小众点评 · 进度记录
 
-> 最后更新：2026-12-13 01:40（Asia/Shanghai）
-> 续接时先读本文件，再读 `docs/DESIGN.md`（设计；§10 是已确认的 v2 方案）和 `docs/OPERATIONS.md`（部署/打包/真机调试）。
+> 最后更新：2026-12-13 14:25（Asia/Shanghai）
+> 续接时先读本文件，再读 `docs/DESIGN.md`（设计；§10 是已确认的 v2 方案，§10.8-5 记录 AI 评分暂缓）和 `docs/OPERATIONS.md`（部署/打包/真机调试）。
 
-## 下一步（断点 2：v1.2.0 客户端 + 服务端部署发版）
+## 下一步（断点 3：v1.3.0 客户端缓存）
 
-1. **断点 1（v1.2.0 服务端）已完成并通过 14/14 pytest（2026-12-13 凌晨，未部署上线）**：
-   - 本地 `release/` 也已按双版本规则清理，只留 `1.1.1-7`（稳定版，匹配 `github/main`）与 `1.1.2-8`（最新版），`keystore-backup/` 保留完好。
-   - 新增：`server/app/groups.py`（四大板块定义、场景字段、AI 提示词）、`server/app/migrate.py`（旧 SQLite 自动无损加列+索引）、`server/app/privacy.py`（唯一隐私裁判 + 内置/百度地理编码官方城市中心点缓存）、`server/app/sync_state.py`（单调版本号）。
-   - 升级：`models.py`、`seed.py`、`schemas.py`、`ai/scoring.py`、`ai/worker.py`、`ai/profile.py`、`routers/shops.py`（`/api/groups`、`/api/sync/versions`、`/api/shops/snapshot`、SQL 分页、隐私防试探、地图 v2 城市气泡 + 城市级 🔒 合并标记）、`routers/users.py`、`routers/reviews.py`、`routers/me.py`、管理后台（板块类目编辑、私密标记/一键切换/完整透明查看、概览页磁盘与存储水位监控）。
-   - 测试：`pytest` 14 passed（含 `tests/test_v12.py` 隐私 8 重防线、地图分级、快照 ETag 304、旧库升级迁移、AI 分板块提示词）。
-2. **断点 2 待做**：
-   - 部署 `v1.2.0` 服务端到腾讯云（`deploy/scripts/deploy.ps1`），验证线上健康检查与后台新页面；
-   - 实现 `v1.2.0` Flutter 客户端：四大板块切换首页 + 两级类目选点 + 场景化扩展表单 + 公开/私密开关（溯源默认私密、防泄密提醒）+ 详情页私密模糊态（无坐标隐藏导航、显示城市级 🔒 徽章）+ 写点评页引导语/价格语义自适应 + 收藏文案自适应；
-   - S8 真机验证（公开/私密双账号对照 + AI 打分）→ 构建发布 `1.2.0(9)` → 用 `prune-apks.py` 保持双版本规则 → 推 `dev` 分支。
+1. **断点 1 + 断点 2 已完成并上线（2026-12-13）**：线上为 `v1.2.0(9)`，稳定版 `1.1.1(7)` 并存；服务端已部署 v1.2.0（pytest 15/15），S8 真机双视角验证通过。
+2. **AI 评分暂缓（Administrator 2026-12-13 指示）**：AI 评分不是当前重点，先略过，待后期确定 AI 的使用时机再完善。服务端 AI 管线保留不动（有分数时客户端正常显示），客户端已弱化：无分数不占位、不显示「AI 评分中」、详情页不再轮询；后续开发不要把 AI 评分当作功能依赖或验收项。
+3. **断点 3 待做（v1.3.0 客户端缓存）**：
+   - 「我的 → 缓存与离线」：温和引导授权开关（首次说明 + 可随时关闭，关闭则纯在线请求）；
+   - 按「当前登录用户 + 板块/类目」本机缓存（服务端下发的私密点已是脱敏数据，本机不存他人真实私密坐标）；
+   - 进板块/类目/地图先渲染本机缓存秒开，后台用 `GET /api/sync/versions`（约 200B）比对版本，一致则零正文流量，落后则用 `GET /api/shops/snapshot?group=…|category_id=…`（带 `ETag/304`）整体刷新该板块/类目；
+   - 缓存管理页：按四大板块与二级类目逐行显示条数/占用，可单独清空 + 全部清空；
+   - S8 验证（飞行模式秒开 / 版本变更自动刷新 / 按类目清空）→ 发版 `1.3.0(10)` → 双版本修剪 → 推 `dev`。
 
 ## 一句话现状
 
-**线上仍是稳定的 `v1.1.2(8)`**（`https://xz.justbuy.cloud/apks/8-e81ad2b04f8bcfaf7aaba5d41e38f9cc.apk`，稳定版 `1.1.1(7)` 同步保留，服务器备份已瘦身至 50 KB）。**断点 1（`v1.2.0` 服务端全部代码与 14/14 测试）已完成提交并备份至 `dev/2026-12-13`，尚未部署上线**，等待进入断点 2。
+**线上 `v1.2.0(9)`**（`https://xz.justbuy.cloud/apks/9-9269fe3215c42f8a51eafc189e2401df.apk`，稳定版 `1.1.1(7)` 并存，服务器与本地 `release/` 均已按双版本规则清理）。四大板块、两级类目、公开/私密（城市级 🔒 模糊 + 后台透明）、板块专属字段、板块筛选与分色地图图钉均已真机验证；地图与测试数据已清空。
+
+## 本轮（2026-12-13 断点 2）
+
+- **服务端部署**：`deploy.ps1 -SkipSetup` 上线 v1.2.0，线上验证 `/api/groups`（4 板块 23 类目）、`/api/sync/versions`、`/api/shops/map?mode=v2`、后台概览/店铺/品类页均正常。
+- **服务端补充**：
+  - `reviews.latest` 与 `me/favorites` 新增 `group` 板块筛选；`review()` 的 `shop` 字段补充 `group / price_label / visibility / is_fuzzed`，客户端据此显示价格语义（人均 / 门票 / 参考单价）与私密标识。
+  - `ReviewIn.price_per_person` 允许 `0`（免费景点 / 免费露营）。
+  - Android 8 不显示的 emoji（🧭 🧰 🛖 🧸 🧺）在 `seed.py` 启动时自动替换为兼容 emoji（🎡 🔧 🎪 🎠 📦）并 bump 版本号。
+  - `test_v12.py` 新增板块筛选 / 免费价格 / 点评内隐私标识测试，pytest **15 passed**。
+- **客户端（Flutter）**：
+  - `models.dart`：新增 `GroupDef / GroupField`，`Shop` 增加 `group / visibility / isFuzzed / meta / createdBy / canEdit`，`lat/lng` 改为可空；`MapMarker` 支持 `place / private_city`。
+  - `theme.dart`：四大板块配色、图标、名称工具（`XZColors.forGroup / iconForGroup / emojiForGroup`）。
+  - 首页：四板块切换 + 板块入口卡片 + 二级类目条 + 板块内热门/最新动态；列表页两级筛选（板块 → 类目）+ 城市筛选；清单页按板块筛选且按钮文案随板块变化（溯源为「关注货源 / 实地验过」）。
+  - 添加/编辑地点：板块 → 类目选择、可见范围分段控件（溯源默认私密，带防泄密提醒）、按板块动态渲染专属字段（玩乐：最佳时段/门票/交通/适合人群；溯源：主营产品/环节/交易方式/应季；敏感联系方式单独分区），私密时城市必填。
+  - 详情页：私密横幅、板块专属信息卡、模糊态只显示城市（无地址/导航/地图/电话），写点评页按板块提示语与价格语义（`门票 / 花费 免费`）。
+  - 地图：按板块筛选图层条、分色 PNG 图钉（`assets/markers/pin_*.png`）、他人私密点合并为城市中心紫色 🔒 图钉与「昆明市 · N 个私密地点」卡片（仅显示城市 + 涉及产品）。**修复了地图不显示图钉的问题**：`flutter_baidu_mapapi_map` 在 Android 上 `icon` 与 `iconData` 都为空时会静默丢弃 marker，必须用 `BMFMarker.icon` 传资源图；同时给 marker 设置 `BMFTitleOptions` 名称标签。`input swipe x y x y 80` 可稳定触发 marker 点击（旧 `input tap` 不触发）。
+  - AI 弱化：`ScoreBadge` 无分数时不渲染；移除详情页 AI 轮询与「AI 评分中」等文案；登录页/关于页文案改为「吃喝 · 玩乐 · 溯源 · 实用」。
+- **真机验证（S8）**：发布者视角（完整地址/导航/联系方式/编辑按钮/自己的私密点正常落图）与第三方视角（`@emutest`：列表 🔒 卡片、详情城市级模糊态、地图城市级 🔒 标记与卡片）均通过；服务端双账号脚本 12 项隐私断言全部通过（含按地址/区县反查、半径、legacy 地图）。
+- **发版**：构建并发布 `1.2.0(9)`（arm64 + universal），`prune-apks.py --yes` 删除 `1.1.2(8)` 释放 142 MB，本地 `release/` 同步清理；测试店铺/测试账号已删除，地图恢复为空；S8 恢复搜狗输入法与 120s 熄屏。
 
 ## v2 规划要点（详见 DESIGN.md §10）
 
@@ -25,9 +43,10 @@
 - 隐私：`shops.visibility`（public / private），溯源默认私密；对外只给城市级信息，坐标/地址/联系方式不下发；模糊坐标用城市官方中心点，后台透明。
 - 客户端优先缓存：征得用户允许后把已逛板块数据缓存在手机本机（按用户 + 板块/类目隔离），用 200B `/api/sync/versions` 比对版本——本机已是最新则秒开零正文流量，无缓存或有更新再增量拉取；「缓存管理」支持按类目查看大小并清空。
 - 地图：存储与渲染解耦，基于本地缓存或视野按需绘制（低缩放只画城市气泡，zoom ≥ 13 画视野内单点，上限 200），增量更新 + SDK 原生聚合 + 分色图钉 + 图层开关 + 底部抽屉。
-- 节奏：~~第 0 步运维止血（已完成）~~ → v1.2.0 全类目 + 隐私 + 增量同步协议 → v1.3.0 客户端缓存 + 地图性能 → v1.4.0 建点玩法 → v1.5.0 溯源链 + 专题地图。
+- AI 评分：暂缓，待 Administrator 确定使用时机。
+- 节奏：~~第 0 步运维止血（已完成）~~ → ~~v1.2.0 全类目 + 隐私 + 增量同步协议（已完成）~~ → v1.3.0 客户端缓存 + 地图性能 → v1.4.0 建点玩法 → v1.5.0 溯源链 + 专题地图。
 
-## 本轮（2026-12-12）
+## 上轮（2026-12-12）
 
 - **定位 162 彻底破案并修复**（真机 S8 验证通过）：
   - 根因不是 AK 权限，而是 NDK 28 的 `llvm-strip` 在 `strip*DebugSymbols` 阶段把百度定位库 `liblocSDK8b.so` 原本放在段头索引 0 的 `SHT_DYNAMIC` 改写成了 `SHT_NULL`，导致 Android 8.0 `linker` 报错 `.dynamic section header was not found`、`com.baidu.location.Jni.encode()` 加载失败，服务器无法解密请求返回 162。
@@ -40,29 +59,22 @@
 - **店铺列表重复显示 bug 修复**（真机 S8 验证通过）：
   - 根因：`shops_page.dart` 中 `initState` 修改 `_initialQueryProvider` 标脏 `shopsFilterProvider` 后立刻调用 `_reset()`，`_loadMore()` 内的 `ref.read(shopsFilterProvider)` 同步重入触发 `ref.listen` 再次 `_reset()`，导致两次请求拿到同一个代次并双倍 `addAll`。
   - 修复：移除冗余 provider 间接层，由 `_ShopsPageState` 直接持有 `ShopsFilter` 状态并在 `didChangeDependencies` 初始化一次，配合显式请求代次与第 1 页覆盖 + ID 去重；真机复测 1 家店准确显示 1 条。
-- **发布与清理**：构建并发布 `1.1.2(8)` 通用包到服务器；删除了测试店铺（地图保持空）；恢复 S8 搜狗输入法与 120s 熄屏时间；代码备份推至 GitHub `dev/2026-12-12`（未触碰 `main`）。
-
-## 上轮（12-10 晚 ~ 12-11 凌晨）
-
-- 需求变更：地图不保留任何预设商店；店铺由用户按当前位置创建或导入高德/百度分享链接；保留百度地点搜索；不做地图长按选点。
-- 服务端新增 `server/app/routers/links.py`（`POST /api/geo/import_link`、`GET /api/geo/convert`、`GET /api/geo/reverse_geocode`）与 `server/app/geo.py`（WGS84/GCJ02/BD09 互转）。高德**带坐标**的链接（uri.amap.com/marker|navigation、surl.amap.com 短链）直接解析；高德**地点页**链接（www.amap.com/ssr/place/…）页面无坐标且内部接口反爬，改为按链接里的名字到百度地点库给候选让用户选；可选配置 `XZ_AMAP_WEB_KEY`（高德 Web 服务 Key）后用 place/detail 精确解析。百度 marker / `@墨卡托坐标` / poi+uid / j.map.baidu.com 短链均支持。pytest 10 passed。
-- 客户端：选店页与店铺表单新增「当前位置新建」「分享链接导入」；`shop_source.dart`（定位、链接解析、候选选择、预填）。真机验证：分享链接导入 → 候选 → 表单全字段预填 ✓。
-- 定位：`geolocator` 在国行 S8（无 Google 服务）拿不到位置 → 改用 `flutter_bmflocation` 3.8.6（百度定位 SDK，BD09 坐标系与地图一致）。踩坑：插件原生端对 `setAgreePrivacy` 不回包（不能 await）；定位 SDK 同样需要 R8 keep 规则（否则 162）；`permission_handler` 需钉 12.0.1（新版要 compileSdk 37）。
-- 162 的提示已做成明确文案（AK 未开通定位服务 / 网络问题 / 超时）。
-- 删除了全部测试店铺；服务器 `.env` 未改。
-- 代码 11 次提交，密钥扫描 clean。
 
 ## 已知问题 / 待办
 
-- 地图标记点击（adb 合成点击不触发，真手指未验证）。
+- 地图 marker 点击需用 `input swipe x y x y 80`（`input tap` 在百度地图 TextureView 上不触发）；真手指点击未单独验证。
+- 地图当前仍为「全量图钉 + 首次居中」模式（数据量小于 10 时足够）；视野分级 + 增量 + 原生聚合留到断点 4（v1.3.0 地图性能）。
+- 写点评页从首页进入时「换一处」会丢失 `group` 参数（小问题，断点 3 顺手修）。
 - 高德地点页链接目前靠百度候选，用户若有高德 Web 服务 Key 可精确解析：`set-env.ps1 -Name XZ_AMAP_WEB_KEY -Value …`。
 - 腾讯地图分享链接未做（用户暂无样本）。
-- 真机未点：赞/评论、拍照上传。
-- GitHub `main` 分支仍停在 `v1.1.1`（`8f7c4a8`），最新代码在 `dev/2026-12-12`，待用户同意后再决定是否合并进 `main`。
+- GitHub `main` 分支仍停在 `v1.1.1`（`8f7c4a8`），最新代码在 `dev/<日期>`，待用户同意后再决定是否合并进 `main`。
 
 ## 速查
 
 - **GitHub 备份**：`powershell -ExecutionPolicy Bypass -File deploy\scripts\backup-github.ps1 -Branch dev/<日期>`（走 Clash 代理与 `deploy/.secret/github-token.txt`）。**未经 Administrator 同意不得推送/覆盖 main**（pre-push 钩子会拒绝）。
-- 发版：改 `app/pubspec.yaml` 版本 → `deploy/scripts/build-apk.ps1 -Universal` → `deploy/scripts/publish-apk.ps1 -Apk release\xiaozhong-x.y.z-N-universal.apk -VersionName x.y.z -VersionCode N -Notes "..."`。
-- 真机 Wi-Fi adb：插线后 `adb -s 98899a32564d445548 tcpip 5555`，读 `wlan0` IP 再 `adb connect <IP>:5555`（当前 `192.168.2.102:5555`）；输入中文先 `ime set com.android.adbkeyboard/.AdbIME`，用 `am broadcast -a ADB_INPUT_TEXT --es msg "文字"`（链接里的 `&` 要写成 `\&`）；熄屏会黑屏截图，`settings put system screen_off_timeout 600000`，用完改回 120000；定位需 `settings put secure location_enabled 1` 并 `pm grant … ACCESS_FINE_LOCATION`。
+- 发版：改 `app/pubspec.yaml` 版本 → `deploy/scripts/build-apk.ps1 -Universal` → `deploy/scripts/publish-apk.ps1 -Apk release\xiaozhong-x.y.z-N-universal.apk -VersionName x.y.z -VersionCode N -Notes "..."` → `python deploy\scripts\prune-apks.py`（先 dry run）→ `--yes`；本地 `release/` 同步只留稳定版 + 最新版。
+- 服务端部署：`powershell -ExecutionPolicy Bypass -File deploy\scripts\deploy.ps1 -SkipSetup`；pytest 用 `server\.venv\Scripts\python.exe -m pytest -q`（直接跑 `pytest.exe` 会找不到 `app` 模块）。
+- Flutter：`powershell -ExecutionPolicy Bypass -File deploy\scripts\flutter.ps1 analyze|build ...`（`D:\flutter\flutter\bin\flutter.bat`）。
+- 真机 Wi-Fi adb：插线后 `adb -s 98899a32564d445548 tcpip 5555`，读 `wlan0` IP 再 `adb connect <IP>:5555`（当前 `192.168.2.102:5555`）；启动用 `monkey -p com.xiaozhong.dianping -c android.intent.category.LAUNCHER 1`（MainActivity 不在包根目录，`am start -n` 会报错）；输入中文先 `ime set com.android.adbkeyboard/.AdbIME`，用 `am broadcast -a ADB_INPUT_TEXT --es msg "文字"`（链接里的 `&` 要写成 `\&`）；熄屏会黑屏截图，`settings put system screen_off_timeout 600000`，用完改回 120000；定位需 `settings put secure location_enabled 1` 并 `pm grant … ACCESS_FINE_LOCATION`。
+- 截图：`screencap -p /sdcard/_xz_shot.png` + `adb pull`（PowerShell 重定向会损坏 PNG）。
 - 百度地图点击用 `input swipe x y x y 80`，`input tap` 不识别。

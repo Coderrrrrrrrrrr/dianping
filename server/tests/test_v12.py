@@ -307,3 +307,58 @@ def test_legacy_sqlite_migration(tmp_path: Path):
         # Source board categories were added automatically
         assert any(c.group == "source" for c in cats.values())
     eng.dispose()
+
+
+def test_board_filtered_reviews_favorites_and_free_price(client: TestClient):
+    owner_h = _register(client, "playtester", "露营达人")
+    other_h = _register(client, "otherviewer", "旁观朋友")
+    groups = {g["key"]: g for g in client.get("/api/groups").json()["groups"]}
+    play_cat = groups["play"]["categories"][0]["id"]
+    source_cat = groups["source"]["categories"][0]["id"]
+
+    play_shop = client.post(
+        "/api/shops",
+        headers=owner_h,
+        json={"name": "免费露营草坪", "category_id": play_cat, "city": "昆明市", "lat": 25.05, "lng": 102.72},
+    ).json()["shop"]
+    src_shop = client.post(
+        "/api/shops",
+        headers=owner_h,
+        json={"name": "私密果园直发", "category_id": source_cat, "city": "大理白族自治州", "lat": 25.60, "lng": 100.27},
+    ).json()["shop"]
+
+    # Free attraction: price_per_person = 0 must be accepted
+    rv_play = client.post(
+        f"/api/shops/{play_shop['id']}/reviews",
+        headers=owner_h,
+        json={"content": "风景超好且完全免费", "price_per_person": 0},
+    )
+    assert rv_play.status_code == 201, rv_play.text
+    assert rv_play.json()["price_per_person"] == 0
+    assert rv_play.json()["shop"]["group"] == "play"
+    assert rv_play.json()["shop"]["price_label"] == "门票 / 花费"
+
+    rv_src = client.post(
+        f"/api/shops/{src_shop['id']}/reviews",
+        headers=owner_h,
+        json={"content": "果子甜度高，发货快", "price_per_person": 18},
+    )
+    assert rv_src.status_code == 201
+
+    # Board-filtered latest reviews + viewer-aware privacy flag on shop
+    play_latest = client.get("/api/reviews/latest?group=play", headers=other_h).json()
+    assert any(r["shop"]["id"] == play_shop["id"] for r in play_latest)
+    assert all(r["shop"]["group"] == "play" for r in play_latest)
+
+    src_latest = client.get("/api/reviews/latest?group=source", headers=other_h).json()
+    hit = next(r for r in src_latest if r["shop"]["id"] == src_shop["id"])
+    assert hit["shop"]["visibility"] == "private"
+    assert hit["shop"]["is_fuzzed"] is True
+    assert hit["shop"]["price_label"] == "参考单价"
+
+    # Board-filtered favorites
+    client.put(f"/api/me/favorites/{play_shop['id']}", headers=owner_h, json={"kind": "want"})
+    client.put(f"/api/me/favorites/{src_shop['id']}", headers=owner_h, json={"kind": "want"})
+    fav_src = client.get("/api/me/favorites?kind=want&group=source", headers=owner_h).json()["items"]
+    assert [s["id"] for s in fav_src] == [src_shop["id"]]
+

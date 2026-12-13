@@ -19,8 +19,8 @@ class MeTab extends ConsumerWidget {
     final user = ref.watch(authControllerProvider).user;
     final myReviews = ref.watch(myReviewsProvider(1));
     final update = ref.watch(updateControllerProvider);
-    final wantCount = ref.watch(favoritesProvider('want')).value?.total;
-    final beenCount = ref.watch(favoritesProvider('been')).value?.total;
+    final wantCount = ref.watch(favoritesProvider(('want', null))).value?.total;
+    final beenCount = ref.watch(favoritesProvider(('been', null))).value?.total;
     if (user == null) return const SizedBox.shrink();
     final reviewCount = myReviews.value?.total ?? user.reviewCount;
     return Scaffold(
@@ -167,7 +167,7 @@ class MeTab extends ConsumerWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('小众点评'),
-        content: Text('版本 ${info.version} (${info.buildNumber})\n朋友之间的真实探店，AI 帮你打分。\n服务器：${AppConfig.apiBase}', style: const TextStyle(fontSize: 13, height: 1.5)),
+        content: Text('版本 ${info.version} (${info.buildNumber})\n吃喝 · 玩乐 · 溯源 · 实用，朋友间的真实地图。\n服务器：${AppConfig.apiBase}', style: const TextStyle(fontSize: 13, height: 1.5)),
         actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('好的'))],
       ),
     );

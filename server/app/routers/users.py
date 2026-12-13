@@ -1,10 +1,11 @@
 """Public user profiles, my reviews, my favorites."""
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from ..deps import CurrentUser, DbSession, OptionalUser
-from ..models import Favorite, Review, Shop, User
+from ..groups import GROUPS
+from ..models import Category, Favorite, Review, Shop, User
 from ..schemas import review, shop_summary, user_public
 
 router = APIRouter(prefix="/api", tags=["users"])
@@ -35,7 +36,11 @@ def user_profile(user_id: int, db: DbSession):
 
 @router.get("/users/{user_id}/reviews")
 def user_reviews(user_id: int, db: DbSession, viewer: OptionalUser, page: int = 1, page_size: int = 20):
-    q = db.query(Review).filter(Review.user_id == user_id, Review.status == "active")
+    q = (
+        db.query(Review)
+        .options(joinedload(Review.author), joinedload(Review.photos), joinedload(Review.shop).joinedload(Shop.category))
+        .filter(Review.user_id == user_id, Review.status == "active")
+    )
     total = q.count()
     rows = q.order_by(Review.created_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
     liked = _liked_map(db, [r.id for r in rows], viewer.id if viewer else None)
@@ -44,7 +49,11 @@ def user_reviews(user_id: int, db: DbSession, viewer: OptionalUser, page: int = 
 
 @router.get("/me/reviews")
 def my_reviews(user: CurrentUser, db: DbSession, page: int = 1, page_size: int = 20):
-    q = db.query(Review).filter(Review.user_id == user.id, Review.status != "deleted")
+    q = (
+        db.query(Review)
+        .options(joinedload(Review.author), joinedload(Review.photos), joinedload(Review.shop).joinedload(Shop.category))
+        .filter(Review.user_id == user.id, Review.status != "deleted")
+    )
     total = q.count()
     rows = q.order_by(Review.created_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
     liked = _liked_map(db, [r.id for r in rows], user.id)
@@ -52,14 +61,22 @@ def my_reviews(user: CurrentUser, db: DbSession, page: int = 1, page_size: int =
 
 
 @router.get("/me/favorites")
-def my_favorites(user: CurrentUser, db: DbSession, kind: str = "want", page: int = 1, page_size: int = 50):
+def my_favorites(user: CurrentUser, db: DbSession, kind: str = "want", group: str | None = None, page: int = 1, page_size: int = 50):
     if kind not in ("want", "been"):
         raise HTTPException(400, "kind 必须是 want 或 been")
     q = (
         db.query(Favorite, Shop)
         .join(Shop, Shop.id == Favorite.shop_id)
-        .filter(Favorite.user_id == user.id, Favorite.kind == kind, Shop.status == "active")
+        .options(joinedload(Shop.category), joinedload(Shop.photos))
+        .filter(Favorite.user_id == user.id, Favorite.kind == kind, Shop.status == "active", Shop.merged_into_id.is_(None))
     )
+    if group:
+        if group not in GROUPS:
+            raise HTTPException(400, "未知的板块")
+        cat_ids = [c.id for c in db.query(Category.id).filter(Category.group == group).all()]
+        if not cat_ids:
+            return paginate([], page, page_size, 0)
+        q = q.filter(Shop.category_id.in_(cat_ids))
     total = q.count()
     rows = q.order_by(Favorite.created_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
     return paginate([shop_summary(s, viewer_id=user.id) for _, s in rows], page, page_size, total)

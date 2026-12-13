@@ -6,7 +6,8 @@ from sqlalchemy.orm import joinedload
 from ..ai.profile import recompute_shop
 from ..ai.worker import enqueue
 from ..deps import CurrentUser, DbSession, OptionalUser
-from ..models import Favorite, Notification, Review, ReviewComment, ReviewLike, ReviewPhoto, Shop
+from ..groups import GROUPS
+from ..models import Category, Favorite, Notification, Review, ReviewComment, ReviewLike, ReviewPhoto, Shop
 from ..schemas import comment, review
 from ..storage import ImageError, delete_media, save_image
 from ..sync_state import bump_category_data
@@ -16,13 +17,13 @@ router = APIRouter(prefix="/api", tags=["reviews"])
 
 class ReviewIn(BaseModel):
     content: str = Field(min_length=1, max_length=2000)
-    price_per_person: float | None = Field(default=None, gt=0, lt=100000)
+    price_per_person: float | None = Field(default=None, ge=0, lt=100000)
 
 
 def _load_review(db, review_id: int) -> Review:
     r = (
         db.query(Review)
-        .options(joinedload(Review.author), joinedload(Review.photos), joinedload(Review.shop))
+        .options(joinedload(Review.author), joinedload(Review.photos), joinedload(Review.shop).joinedload(Shop.category))
         .filter(Review.id == review_id)
         .first()
     )
@@ -49,16 +50,22 @@ def _liked(db, review_id: int, user_id: int | None) -> bool:
 
 
 @router.get("/reviews/latest")
-def latest_reviews(db: DbSession, viewer: OptionalUser, limit: int = 10):
-    """Global feed of the newest active reviews (home screen)."""
-    rows = (
+def latest_reviews(db: DbSession, viewer: OptionalUser, limit: int = 10, group: str | None = None):
+    """Global feed of the newest active reviews (home screen), optionally filtered by board."""
+    q = (
         db.query(Review)
-        .options(joinedload(Review.author), joinedload(Review.shop), joinedload(Review.photos))
-        .filter(Review.status == "active")
-        .order_by(Review.created_at.desc())
-        .limit(max(1, min(limit, 50)))
-        .all()
+        .join(Shop, Shop.id == Review.shop_id)
+        .options(joinedload(Review.author), joinedload(Review.shop).joinedload(Shop.category), joinedload(Review.photos))
+        .filter(Review.status == "active", Shop.status == "active", Shop.merged_into_id.is_(None))
     )
+    if group:
+        if group not in GROUPS:
+            raise HTTPException(400, "未知的板块")
+        cat_ids = [c.id for c in db.query(Category.id).filter(Category.group == group).all()]
+        if not cat_ids:
+            return []
+        q = q.filter(Shop.category_id.in_(cat_ids))
+    rows = q.order_by(Review.created_at.desc()).limit(max(1, min(limit, 50))).all()
     vid = viewer.id if viewer else None
     liked_ids = set()
     if vid is not None and rows:
@@ -69,7 +76,11 @@ def latest_reviews(db: DbSession, viewer: OptionalUser, limit: int = 10):
 @router.get("/shops/{shop_id}/reviews")
 def shop_reviews(shop_id: int, db: DbSession, viewer: OptionalUser, page: int = 1, page_size: int = 20):
     """Paginated active reviews of a shop, newest first."""
-    q = db.query(Review).options(joinedload(Review.author), joinedload(Review.photos)).filter(Review.shop_id == shop_id, Review.status == "active")
+    q = (
+        db.query(Review)
+        .options(joinedload(Review.author), joinedload(Review.photos), joinedload(Review.shop).joinedload(Shop.category))
+        .filter(Review.shop_id == shop_id, Review.status == "active")
+    )
     total = q.count()
     rows = q.order_by(Review.created_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
     vid = viewer.id if viewer else None

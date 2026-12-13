@@ -36,7 +36,7 @@ class Avatar extends StatelessWidget {
   }
 }
 
-/// AI score badge: "4.6" with a small star, or "评分中" / "暂无评分".
+/// Optional score badge: only renders when a score exists (AI scoring is currently deferred).
 class ScoreBadge extends StatelessWidget {
   final double? score;
   final String? status;
@@ -45,14 +45,7 @@ class ScoreBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (score == null) {
-      final pending = status == 'pending';
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(color: pending ? XZColors.soft : Colors.grey.shade200, borderRadius: BorderRadius.circular(6)),
-        child: Text(pending ? 'AI 评分中…' : '暂无评分', style: TextStyle(fontSize: size * 0.75, color: pending ? XZColors.primary : Colors.grey)),
-      );
-    }
+    if (score == null) return const SizedBox.shrink();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(color: XZColors.primary, borderRadius: BorderRadius.circular(7)),
@@ -61,6 +54,53 @@ class ScoreBadge extends StatelessWidget {
         const SizedBox(width: 2),
         Text(score!.toStringAsFixed(1), style: TextStyle(fontSize: size * 0.9, color: Colors.white, fontWeight: FontWeight.w700, height: 1.1)),
       ]),
+    );
+  }
+}
+
+/// Compact pill marking a private / city-fuzzed place.
+class PrivacyBadge extends StatelessWidget {
+  final bool fuzzed;
+  final bool compact;
+  const PrivacyBadge({super.key, this.fuzzed = false, this.compact = true});
+
+  @override
+  Widget build(BuildContext context) {
+    final label = compact ? (fuzzed ? '仅公开到城市' : '私密') : (fuzzed ? '私密地点 · 仅公开到城市' : '私密地点 · 仅自己可见');
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: XZColors.privateSoft,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: XZColors.source.withValues(alpha: 0.35)),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.lock_outline, size: 11, color: XZColors.privateInk),
+        const SizedBox(width: 3),
+        Text(label, style: const TextStyle(fontSize: 10.5, color: XZColors.privateInk, fontWeight: FontWeight.w600)),
+      ]),
+    );
+  }
+}
+
+/// Colored board/category tag pill.
+class CategoryPill extends StatelessWidget {
+  final Category? category;
+  final String? group;
+  const CategoryPill({super.key, this.category, this.group});
+
+  @override
+  Widget build(BuildContext context) {
+    final g = category?.group ?? group ?? 'life';
+    final color = XZColors.forGroup(g, hex: category?.color);
+    final label = category != null ? '${category!.emoji} ${category!.name}' : '${XZColors.emojiForGroup(g)} ${XZColors.nameForGroup(g)}';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.11),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(label, style: TextStyle(fontSize: 11.5, color: color, fontWeight: FontWeight.w600)),
     );
   }
 }
@@ -81,7 +121,7 @@ class DimBars extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 3),
           child: Row(
             children: [
-              SizedBox(width: 52, child: Text(e.key, style: const TextStyle(fontSize: 12, color: Colors.black54))),
+              SizedBox(width: 56, child: Text(e.key, style: const TextStyle(fontSize: 12, color: Colors.black54))),
               Expanded(
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(3),
@@ -100,23 +140,40 @@ class DimBars extends StatelessWidget {
 class TagChips extends StatelessWidget {
   final List<String> tags;
   final int max;
-  const TagChips({super.key, required this.tags, this.max = 6});
+  final Color? color;
+  const TagChips({super.key, required this.tags, this.max = 6, this.color});
 
   @override
   Widget build(BuildContext context) {
     final shown = tags.take(max).toList();
+    final base = color ?? XZColors.primary;
     return Wrap(
       spacing: 6,
       runSpacing: 4,
       children: shown
           .map((t) => Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(color: XZColors.soft, borderRadius: BorderRadius.circular(999)),
-                child: Text(t, style: const TextStyle(fontSize: 11, color: XZColors.primaryDark)),
+                decoration: BoxDecoration(color: base.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(999)),
+                child: Text(t, style: TextStyle(fontSize: 11, color: base)),
               ))
           .toList(),
     );
   }
+}
+
+/// Picks up to 2 compact non-sensitive highlight values from shop.meta for list cards.
+List<String> shopMetaHighlights(Shop shop) {
+  if (shop.meta.isEmpty) return const [];
+  const order = ['products', 'stage', 'trade', 'ticket', 'best_time', 'must_try', 'services'];
+  final out = <String>[];
+  for (final k in order) {
+    final v = shop.meta[k]?.trim();
+    if (v != null && v.isNotEmpty) {
+      out.add(v);
+      if (out.length >= 2) break;
+    }
+  }
+  return out;
 }
 
 class ShopCard extends StatelessWidget {
@@ -127,6 +184,12 @@ class ShopCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final thumb = AppConfig.mediaUrl(shop.coverThumb ?? shop.cover);
+    final boardColor = XZColors.forGroup(shop.group, hex: shop.category?.color);
+    final highlights = shopMetaHighlights(shop);
+    final locLine = shop.isFuzzed
+        ? '仅公开到城市 · ${shop.city.isEmpty ? '未填写' : shop.city}'
+        : shop.address;
+
     return InkWell(
       onTap: onTap,
       child: Padding(
@@ -137,7 +200,12 @@ class ShopCard extends StatelessWidget {
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: thumb.isEmpty
-                  ? Container(width: 84, height: 84, color: XZColors.soft, child: const Icon(Icons.storefront, color: XZColors.primary))
+                  ? Container(
+                      width: 84,
+                      height: 84,
+                      color: boardColor.withValues(alpha: 0.12),
+                      child: Icon(XZColors.iconForGroup(shop.group), color: boardColor, size: 30),
+                    )
                   : CachedNetworkImage(imageUrl: thumb, width: 84, height: 84, fit: BoxFit.cover),
             ),
             const SizedBox(width: 12),
@@ -146,21 +214,55 @@ class ShopCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(children: [
-                    Expanded(child: Text(shop.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
-                    ScoreBadge(score: shop.aiScore),
+                    Expanded(
+                      child: Text(shop.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                    ),
+                    if (shop.isPrivate) ...[
+                      const SizedBox(width: 6),
+                      PrivacyBadge(fuzzed: shop.isFuzzed, compact: true),
+                    ],
+                    if (shop.aiScore != null) ...[
+                      const SizedBox(width: 6),
+                      ScoreBadge(score: shop.aiScore),
+                    ],
                   ]),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 5),
                   Row(children: [
-                    if (shop.category != null) Text('${shop.category!.emoji} ${shop.category!.name}', style: const TextStyle(fontSize: 12, color: Colors.black54)),
-                    if (shop.distanceM != null) ...[const SizedBox(width: 8), Text(fmtDistance(shop.distanceM), style: const TextStyle(fontSize: 12, color: Colors.black54))],
+                    CategoryPill(category: shop.category, group: shop.group),
+                    if (!shop.isFuzzed && shop.distanceM != null) ...[
+                      const SizedBox(width: 8),
+                      Text(fmtDistance(shop.distanceM), style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                    ] else if (!shop.isFuzzed && shop.district.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Flexible(child: Text(shop.district, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.black54))),
+                    ],
                     const Spacer(),
-                    Text('${shop.reviewCount} 条点评', style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                    Text('${shop.reviewCount} 条记录', style: const TextStyle(fontSize: 12, color: Colors.black45)),
                   ]),
-                  if (shop.address.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(shop.address, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.black45)),
+                  if (locLine.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Row(children: [
+                      if (shop.isFuzzed) ...[
+                        const Icon(Icons.lock_outline, size: 12, color: XZColors.privateInk),
+                        const SizedBox(width: 3),
+                      ],
+                      Expanded(
+                        child: Text(
+                          locLine,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: shop.isFuzzed ? XZColors.privateInk : Colors.black45),
+                        ),
+                      ),
+                    ]),
                   ],
-                  if (shop.tags.isNotEmpty) ...[const SizedBox(height: 6), TagChips(tags: shop.tags, max: 4)],
+                  if (highlights.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    TagChips(tags: highlights, max: 3, color: boardColor),
+                  ] else if (shop.tags.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    TagChips(tags: shop.tags, max: 4, color: boardColor),
+                  ],
                 ],
               ),
             ),
@@ -236,14 +338,15 @@ void showPhotoViewer(BuildContext context, List<Map<String, String>> photos, int
 class SectionTitle extends StatelessWidget {
   final String title;
   final Widget? trailing;
-  const SectionTitle({super.key, required this.title, this.trailing});
+  final Color? accentColor;
+  const SectionTitle({super.key, required this.title, this.trailing, this.accentColor});
 
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
       child: Row(children: [
-        Container(width: 4, height: 16, decoration: BoxDecoration(color: XZColors.primary, borderRadius: BorderRadius.circular(2))),
+        Container(width: 4, height: 16, decoration: BoxDecoration(color: accentColor ?? XZColors.primary, borderRadius: BorderRadius.circular(2))),
         const SizedBox(width: 8),
         Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
         const Spacer(),
@@ -264,7 +367,7 @@ class EmptyView extends StatelessWidget {
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Icon(icon, size: 48, color: Colors.grey.shade400),
         const SizedBox(height: 10),
-        Text(text, style: TextStyle(color: Colors.grey.shade600)),
+        Text(text, textAlign: TextAlign.center, style: TextStyle(color: Colors.grey.shade600)),
       ]),
     );
   }
@@ -294,15 +397,24 @@ class ErrorView extends StatelessWidget {
 
 class ReviewTile extends StatelessWidget {
   final Review review;
+  final String? priceLabelOverride;
   final VoidCallback? onTapShop;
   final VoidCallback? onTapLike;
   final VoidCallback? onTapComment;
   final VoidCallback? onTapAuthor;
-  const ReviewTile({super.key, required this.review, this.onTapShop, this.onTapLike, this.onTapComment, this.onTapAuthor});
+  const ReviewTile({super.key, required this.review, this.priceLabelOverride, this.onTapShop, this.onTapLike, this.onTapComment, this.onTapAuthor});
 
   @override
   Widget build(BuildContext context) {
     final r = review;
+    final shopGroup = r.shop?['group'] as String?;
+    final shopColor = XZColors.forGroup(shopGroup);
+    final isPrivate = r.shop?['visibility'] == 'private';
+    final priceLabel = priceLabelOverride ?? (r.shop?['price_label'] as String?) ?? '人均';
+    final priceText = r.pricePerPerson == null
+        ? null
+        : (r.pricePerPerson == 0 ? '$priceLabel 免费' : '$priceLabel ${fmtPrice(r.pricePerPerson)}');
+
     return Container(
       padding: const EdgeInsets.all(14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -322,17 +434,28 @@ class ReviewTile extends StatelessWidget {
             padding: const EdgeInsets.only(top: 8),
             child: InkWell(
               onTap: onTapShop,
-              child: Row(children: [
-                const Icon(Icons.storefront, size: 14, color: XZColors.primary),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(XZColors.iconForGroup(shopGroup), size: 14, color: shopColor),
                 const SizedBox(width: 4),
-                Text(r.shop!['name'].toString(), style: const TextStyle(color: XZColors.primary, fontSize: 13, fontWeight: FontWeight.w500)),
+                Flexible(
+                  child: Text(
+                    r.shop!['name'].toString(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: shopColor, fontSize: 13, fontWeight: FontWeight.w500),
+                  ),
+                ),
+                if (isPrivate) ...[
+                  const SizedBox(width: 4),
+                  const Icon(Icons.lock_outline, size: 12, color: XZColors.privateInk),
+                ],
               ]),
             ),
           ),
         if (r.content.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: SelectableText(r.content, style: const TextStyle(fontSize: 14.5, height: 1.45))),
         if (r.photos.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: PhotoGrid(photos: r.photos)),
-        if (r.pricePerPerson != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('人均 ${fmtPrice(r.pricePerPerson)}', style: const TextStyle(fontSize: 12, color: Colors.black54))),
-        if (r.aiTags.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: TagChips(tags: r.aiTags, max: 5)),
+        if (priceText != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(priceText, style: const TextStyle(fontSize: 12, color: Colors.black54))),
+        if (r.aiTags.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: TagChips(tags: r.aiTags, max: 5, color: shopColor)),
         if (r.aiFlags.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 6),
@@ -340,15 +463,6 @@ class ReviewTile extends StatelessWidget {
               const Icon(Icons.flag_outlined, size: 14, color: Colors.orange),
               const SizedBox(width: 4),
               Text(r.aiFlags.join('、'), style: const TextStyle(fontSize: 12, color: Colors.orange)),
-            ]),
-          ),
-        if (r.aiStatus == 'pending')
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Row(children: [
-              const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
-              const SizedBox(width: 8),
-              Text('AI 正在给这条点评打分…', style: const TextStyle(fontSize: 12, color: Colors.black45)),
             ]),
           ),
         Row(children: [

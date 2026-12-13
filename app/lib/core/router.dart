@@ -71,7 +71,13 @@ final routerProvider = Provider<GoRouter>((ref) {
           initialPrice: double.tryParse(q['price'] ?? ''),
         );
       }),
-      GoRoute(path: '/poi-picker', builder: (_, s) => PoiPickerPage(mode: s.uri.queryParameters['mode'] ?? 'review')),
+      GoRoute(
+        path: '/poi-picker',
+        builder: (_, s) => PoiPickerPage(
+          mode: s.uri.queryParameters['mode'] ?? 'review',
+          initialGroup: s.uri.queryParameters['group'],
+        ),
+      ),
       GoRoute(path: '/me/edit', builder: (_, __) => const EditProfilePage()),
     ],
   );

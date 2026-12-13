@@ -10,10 +10,10 @@ import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
-import 'sized_baidu_map.dart';
 import 'marker_shim.dart';
+import 'sized_baidu_map.dart';
 
-/// Baidu map with every shop as a marker; tapping a marker shows a summary card.
+/// Baidu map with board filtering and privacy-safe city-level 🔒 markers for others' private places.
 class MapTab extends ConsumerStatefulWidget {
   const MapTab({super.key});
 
@@ -24,8 +24,10 @@ class MapTab extends ConsumerStatefulWidget {
 class _MapTabState extends ConsumerState<MapTab> {
   BMFMapController? _controller;
   bool _mapReady = false;
+  String? _selectedGroup; // null = all boards
   MapMarker? _selected;
-  final Map<int, BMFMarker> _markers = {};
+  final Map<String, BMFMarker> _markers = {};
+  List<MapMarker> _latestMarkers = const [];
 
   static final BMFCoordinate _defaultCenter = BMFCoordinate(34.0, 108.9); // roughly the middle of China
   late final BMFMapOptions _options = BMFMapOptions(
@@ -40,42 +42,34 @@ class _MapTabState extends ConsumerState<MapTab> {
     overlooking: 0,
   );
 
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.listen(mapMarkersProvider, (prev, next) {
-        final markers = next.value;
-        if (markers != null && (prev?.value?.length != markers.length || prev?.value == null)) {
-          _applyMarkers(markers);
-        }
-      });
-    });
-  }
-
   void _onMapCreated(BMFMapController controller) {
     _controller = controller;
+    _mapReady = false;
+    _markers.clear();
     controller.setMapDidLoadCallback(callback: () {
       _mapReady = true;
-      final markers = ref.read(mapMarkersProvider).value;
+      final markers = ref.read(mapMarkersProvider(_selectedGroup)).value;
       if (markers != null) _applyMarkers(markers);
     });
     controller.setMapClickedMarkerCallback(callback: (BMFMarker marker) {
-      final all = ref.read(mapMarkersProvider).value;
-      if (all == null || all.isEmpty) return;
-      final id = int.tryParse(marker.identifier ?? '');
+      final all = _latestMarkers;
+      if (all.isEmpty) return;
+      final ident = marker.identifier ?? '';
       MapMarker? m;
-      if (id != null) m = all.where((x) => x.id == id).firstOrNull;
-      // some native map modes do not echo the identifier: fall back to the title, then the nearest position
-      m ??= all.where((x) => x.name == marker.title).firstOrNull;
-      if (m == null && marker.position != null) {
+      if (ident.isNotEmpty) {
+        m = all.where((x) => x.markerKey == ident).firstOrNull;
+      }
+      // some native map modes do not echo the identifier: fall back to title, then nearest position
+      m ??= all.where((x) => x.name == marker.title || '${x.city} · ${x.count}私密' == marker.title).firstOrNull;
+      if (m == null) {
+        final pos = marker.position;
         m = all.reduce((a, b) {
-          final da = (a.lat - marker.position!.latitude) * (a.lat - marker.position!.latitude) + (a.lng - marker.position!.longitude) * (a.lng - marker.position!.longitude);
-          final db = (b.lat - marker.position!.latitude) * (b.lat - marker.position!.latitude) + (b.lng - marker.position!.longitude) * (b.lng - marker.position!.longitude);
+          final da = (a.lat - pos.latitude) * (a.lat - pos.latitude) + (a.lng - pos.longitude) * (a.lng - pos.longitude);
+          final db = (b.lat - pos.latitude) * (b.lat - pos.latitude) + (b.lng - pos.longitude) * (b.lng - pos.longitude);
           return da <= db ? a : b;
         });
       }
-      if (m != null) setState(() => _selected = m);
+      setState(() => _selected = m);
     });
     controller.setMapOnClickedMapBlankCallback(callback: (BMFCoordinate coord) {
       if (_selected != null) setState(() => _selected = null);
@@ -83,40 +77,58 @@ class _MapTabState extends ConsumerState<MapTab> {
   }
 
   void _applyMarkers(List<MapMarker> markers) {
+    _latestMarkers = markers;
     final c = _controller;
     if (c == null || !_mapReady) return;
     if (_markers.isNotEmpty) c.removeMarkers(_markers.values.toList());
     _markers.clear();
     final list = <BMFMarker>[];
     for (final m in markers) {
-      final mk = BFMarkerShim.marker(m.lat, m.lng, m.name, identifier: '${m.id}', scale: 0.7);
-      _markers[m.id] = mk;
+      if (m.lat == 0 && m.lng == 0) continue;
+      final label = m.isPrivateCity ? '${m.city} · ${m.count}私密' : m.name;
+      final mk = BFMarkerShim.marker(
+        m.lat,
+        m.lng,
+        label,
+        identifier: m.markerKey,
+        group: m.group,
+        isPrivate: m.isPrivateCity || m.isPrivate,
+        scale: m.isPrivateCity ? 0.95 : 0.85,
+      );
+      _markers[m.markerKey] = mk;
       list.add(mk);
     }
     if (list.isEmpty) return;
     c.addMarkers(list);
-    // frame all markers on first load
-    final latAvg = markers.map((m) => m.lat).reduce((a, b) => a + b) / markers.length;
-    final lngAvg = markers.map((m) => m.lng).reduce((a, b) => a + b) / markers.length;
+    final valid = markers.where((m) => m.lat != 0 || m.lng != 0).toList();
+    if (valid.isEmpty) return;
+    final latAvg = valid.map((m) => m.lat).reduce((a, b) => a + b) / valid.length;
+    final lngAvg = valid.map((m) => m.lng).reduce((a, b) => a + b) / valid.length;
     c.setCenterCoordinate(BMFCoordinate(latAvg, lngAvg), true, animateDurationMs: 400);
-    c.setZoomTo(markers.length > 30 ? 6 : 9, animateDurationMs: 400);
+    c.setZoomTo(valid.length > 30 ? 6 : 10, animateDurationMs: 400);
   }
 
   @override
   Widget build(BuildContext context) {
-    final markers = ref.watch(mapMarkersProvider);
-    // Pages pushed over this tab keep it alive in the shell navigator; a native platform view would
-    // stay on top of them, so only host the map while this route is the current one.
+    final groups = ref.watch(groupsProvider).value ?? const <GroupDef>[];
+    final markersAsync = ref.watch(mapMarkersProvider(_selectedGroup));
+    ref.listen<AsyncValue<List<MapMarker>>>(mapMarkersProvider(_selectedGroup), (prev, next) {
+      final list = next.value;
+      if (list != null) _applyMarkers(list);
+    });
+
     final isCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    final totalPlaces = (markersAsync.value ?? const <MapMarker>[]).fold<int>(0, (acc, m) => acc + (m.isPrivateCity ? m.count : 1));
+    final privateCityCount = (markersAsync.value ?? const <MapMarker>[]).where((m) => m.isPrivateCity).fold<int>(0, (acc, m) => acc + m.count);
+
     return Scaffold(
       body: Stack(
-        // loose stacks shrink to their non-positioned children (the search pill row); the map needs the whole body
         fit: StackFit.expand,
         children: [
           Positioned.fill(
             child: isCurrent ? SizedBaiduMap(onCreated: _onMapCreated, mapOptions: _options) : const ColoredBox(color: Color(0xFFE8EEF2)),
           ),
-          // only the pill row is interactive; keep it pinned to the top so it never covers the map
+          // Top search pill + board layer filter bar
           Positioned(
             left: 12,
             right: 12,
@@ -124,47 +136,91 @@ class _MapTabState extends ConsumerState<MapTab> {
             child: SafeArea(
               bottom: false,
               child: Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Row(children: [
-                InkWell(
-                  onTap: () => context.push('/home/shops'),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(999), boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 8)]),
-                    child: Row(children: [
-                      const Icon(Icons.search, size: 18, color: XZColors.primary),
-                      const SizedBox(width: 6),
-                      Text(markers.hasValue ? '共 ${markers.value!.length} 家店铺 · 搜索' : '搜索店铺', style: const TextStyle(fontSize: 13)),
+                padding: const EdgeInsets.only(top: 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      InkWell(
+                        onTap: () => context.push(_selectedGroup == null ? '/home/shops' : '/home/shops?group=$_selectedGroup'),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(999),
+                            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 8)],
+                          ),
+                          child: Row(children: [
+                            const Icon(Icons.search, size: 18, color: XZColors.primary),
+                            const SizedBox(width: 6),
+                            Text(
+                              markersAsync.hasValue
+                                  ? (privateCityCount > 0 ? '共 $totalPlaces 处（含 $privateCityCount 处城市级🔒）· 搜索' : '共 $totalPlaces 处 · 搜索')
+                                  : '搜索地点',
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                          ]),
+                        ),
+                      ),
+                      const Spacer(),
+                      if (_selected != null)
+                        FloatingActionButton.small(
+                          heroTag: 'closeCard',
+                          onPressed: () => setState(() => _selected = null),
+                          child: const Icon(Icons.close),
+                        ),
                     ]),
-                  ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 36,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          _MapFilterPill(
+                            label: '全部',
+                            icon: Icons.apps_rounded,
+                            color: XZColors.primary,
+                            selected: _selectedGroup == null,
+                            onTap: () => setState(() {
+                              _selectedGroup = null;
+                              _selected = null;
+                            }),
+                          ),
+                          for (final g in groups)
+                            _MapFilterPill(
+                              label: g.name,
+                              icon: XZColors.iconForGroup(g.key),
+                              color: XZColors.forGroup(g.key, hex: g.color),
+                              selected: _selectedGroup == g.key,
+                              onTap: () => setState(() {
+                                _selectedGroup = g.key;
+                                _selected = null;
+                              }),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                const Spacer(),
-                if (_selected != null)
-                  FloatingActionButton.small(
-                    heroTag: 'closeCard',
-                    onPressed: () => setState(() => _selected = null),
-                    child: const Icon(Icons.close),
-                  ),
-              ]),
+              ),
             ),
           ),
-          ),
-          if (markers.hasError)
+          if (markersAsync.hasError)
             Positioned(
               left: 12,
               right: 12,
-              top: 70,
+              top: 112,
               child: Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
-                child: ErrorView(message: errorMessage(markers.error!), onRetry: () => ref.invalidate(mapMarkersProvider)),
+                child: ErrorView(message: errorMessage(markersAsync.error!), onRetry: () => ref.invalidate(mapMarkersProvider(_selectedGroup))),
               ),
             ),
-          if (kDebugMode && markers.hasValue)
+          if (kDebugMode && markersAsync.hasValue)
             Positioned(
               left: 12,
               right: 12,
-              top: 70,
+              top: 112,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.92), borderRadius: BorderRadius.circular(10)),
@@ -176,12 +232,103 @@ class _MapTabState extends ConsumerState<MapTab> {
               left: 12,
               right: 12,
               bottom: 12,
-              child: _SelectedCard(
-                marker: _selected!,
-                onClose: () => setState(() => _selected = null),
-              ),
+              child: _selected!.isPrivateCity
+                  ? _PrivateCityCard(
+                      marker: _selected!,
+                      selectedGroup: _selectedGroup,
+                      onClose: () => setState(() => _selected = null),
+                    )
+                  : _SelectedCard(
+                      marker: _selected!,
+                      onClose: () => setState(() => _selected = null),
+                    ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _MapFilterPill extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
+  const _MapFilterPill({required this.label, required this.icon, required this.color, required this.selected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: Material(
+        color: selected ? color : Colors.white.withValues(alpha: 0.95),
+        elevation: 2,
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, size: 14, color: selected ? Colors.white : color),
+              const SizedBox(width: 4),
+              Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: selected ? Colors.white : XZColors.ink)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PrivateCityCard extends StatelessWidget {
+  final MapMarker marker;
+  final String? selectedGroup;
+  final VoidCallback onClose;
+  const _PrivateCityCard({required this.marker, required this.selectedGroup, required this.onClose});
+
+  @override
+  Widget build(BuildContext context) {
+    final qs = <String>[
+      if (marker.city.isNotEmpty) 'city=${Uri.encodeComponent(marker.city)}',
+      if (selectedGroup != null) 'group=$selectedGroup',
+    ].join('&');
+    return Material(
+      elevation: 8,
+      borderRadius: BorderRadius.circular(16),
+      color: Colors.white,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => context.push('/home/shops${qs.isEmpty ? '' : '?$qs'}'),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(color: XZColors.privateSoft, borderRadius: BorderRadius.circular(12)),
+              child: const Icon(Icons.lock_outline, color: XZColors.privateInk, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(marker.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5, color: XZColors.privateInk)),
+                const SizedBox(height: 3),
+                if (marker.products.isNotEmpty)
+                  Text('涉及：${marker.products.join('、')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.black87))
+                else
+                  const Text('仅定位到城市中心，精确地址已隐藏', style: TextStyle(fontSize: 12, color: Colors.black54)),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: () => context.push('/home/shops${qs.isEmpty ? '' : '?$qs'}'),
+              style: FilledButton.styleFrom(backgroundColor: XZColors.source, minimumSize: const Size(0, 38), padding: const EdgeInsets.symmetric(horizontal: 14)),
+              child: const Text('看列表'),
+            ),
+          ]),
+        ),
       ),
     );
   }
@@ -195,6 +342,7 @@ class _SelectedCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final detail = ref.watch(shopDetailProvider(marker.id));
+    final color = XZColors.forGroup(marker.group, hex: marker.color);
     return Material(
       elevation: 8,
       borderRadius: BorderRadius.circular(16),
@@ -208,9 +356,7 @@ class _SelectedCard extends ConsumerWidget {
             loading: () => Row(children: [
               const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
               const SizedBox(width: 12),
-              Text(marker.name, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
-              const Spacer(),
-              const ScoreBadge(score: null),
+              Expanded(child: Text(marker.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16))),
             ]),
             error: (e, _) => Text(errorMessage(e)),
             data: (shop) => Row(children: [
@@ -218,18 +364,33 @@ class _SelectedCard extends ConsumerWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(children: [
                     Expanded(child: Text(shop.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16))),
-                    ScoreBadge(score: shop.aiScore),
+                    if (shop.isPrivate) ...[
+                      const SizedBox(width: 6),
+                      PrivacyBadge(fuzzed: shop.isFuzzed, compact: true),
+                    ],
+                    if (shop.aiScore != null) ...[
+                      const SizedBox(width: 6),
+                      ScoreBadge(score: shop.aiScore),
+                    ],
                   ]),
                   const SizedBox(height: 4),
-                  Text(
-                    [if (shop.category != null) '${shop.category!.emoji} ${shop.category!.name}', if (shop.district.isNotEmpty) shop.district, '${shop.reviewCount} 条点评'].join(' · '),
-                    style: const TextStyle(fontSize: 12, color: Colors.black54),
-                  ),
-                  if (shop.address.isNotEmpty) Text(shop.address, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.black45)),
+                  Row(children: [
+                    CategoryPill(category: shop.category, group: shop.group),
+                    const SizedBox(width: 6),
+                    Text('${shop.reviewCount} 条记录', style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                  ]),
+                  if (shop.address.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(shop.address, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.black45)),
+                  ],
                 ]),
               ),
               const SizedBox(width: 8),
-              FilledButton(onPressed: () => context.push('/shops/${shop.id}'), child: const Text('查看')),
+              FilledButton(
+                onPressed: () => context.push('/shops/${shop.id}'),
+                style: FilledButton.styleFrom(backgroundColor: color, minimumSize: const Size(0, 38), padding: const EdgeInsets.symmetric(horizontal: 14)),
+                child: const Text('查看'),
+              ),
             ]),
           ),
         ),
