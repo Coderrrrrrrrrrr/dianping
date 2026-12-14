@@ -165,7 +165,8 @@ class _WriteReviewPageState extends ConsumerState<WriteReviewPage> {
                 ]),
               ),
               TextButton(
-                onPressed: () => context.pushReplacement('/poi-picker?mode=review'),
+                // keep the board so the picker stays inside it (the place being written about sets it)
+                onPressed: () => context.pushReplacement(_shop?.group == null ? '/poi-picker?mode=review' : '/poi-picker?mode=review&group=${_shop!.group}'),
                 style: TextButton.styleFrom(foregroundColor: accent),
                 child: const Text('换一处'),
               ),

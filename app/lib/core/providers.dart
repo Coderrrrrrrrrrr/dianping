@@ -2,15 +2,33 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api.dart';
+import '../core/cache.dart';
 import 'auth.dart';
 import 'models.dart';
+import 'theme.dart';
 
-final apiClientProvider = Provider<Dio>((ref) => createApiClient(ref));
+export '../core/api.dart' show apiClientProvider;
+export 'auth.dart' show authUserIdProvider;
 
-/// Typed wrappers over the REST API.
+/// Typed wrappers over the REST API. Board / category feeds are answered through the local cache when the
+/// user allowed it (see cache.dart): saved copy first, version check in the background.
 class ApiService {
   final Dio _dio;
-  ApiService(this._dio);
+  /// Resolves the cache service (null when it cannot be opened). Awaited on every cacheable request: at app
+  /// start the store's folder is still being resolved, and that moment must not fall back to plain requests.
+  final Future<CacheService?> Function() _cache;
+  ApiService(this._dio, {Future<CacheService?> Function()? cache}) : _cache = cache ?? (() async => null);
+
+  /// Without a cache key: a plain request. With one: the saved copy at once (revalidated in the background)
+  /// when it exists, otherwise the request itself, saved for next time.
+  Future<dynamic> _getJson(String path, Map<String, dynamic>? query, {String? cacheKey, CacheScope? scope, bool revalidateAlways = false}) async {
+    final key = cacheKey;
+    final sc = scope;
+    if (key == null || sc == null) return (await _dio.get(path, queryParameters: query)).data;
+    final c = await _cache();
+    if (c == null) return (await _dio.get(path, queryParameters: query)).data;
+    return c.getJson(key: key, scope: sc, path: path, query: query, revalidateAlways: revalidateAlways);
+  }
 
   // ---- auth ----
   Future<Map<String, dynamic>> register({
@@ -56,16 +74,17 @@ class ApiService {
     await _dio.post('/api/auth/change-password', data: {'old_password': oldPassword, 'new_password': newPassword});
   }
 
-  // ---- groups & categories ----
+  // ---- groups & categories (cached too: offline the home screen still knows its boards) ----
   Future<List<GroupDef>> groups() async {
-    final r = await _dio.get('/api/groups');
-    final j = r.data as Map<String, dynamic>;
+    final data = await _getJson('/api/groups', null, cacheKey: 'groups|tree', scope: CacheScope.categories);
+    final j = data as Map<String, dynamic>;
     return ((j['groups'] as List?) ?? const []).map((e) => GroupDef.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<List<Category>> categories({String? group}) async {
-    final r = await _dio.get('/api/categories', queryParameters: {if (group != null && group.isNotEmpty) 'group': group});
-    return (r.data as List).map((e) => Category.fromJson(e as Map<String, dynamic>)).toList();
+    final data = await _getJson('/api/categories', {if (group != null && group.isNotEmpty) 'group': group},
+        cacheKey: 'categories|g=${group ?? 'all'}', scope: CacheScope.categories);
+    return (data as List).map((e) => Category.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   // ---- shops ----
@@ -80,7 +99,8 @@ class ApiService {
     int page = 1,
     int pageSize = 20,
   }) async {
-    final r = await _dio.get('/api/shops', queryParameters: {
+    final cacheable = shopsCacheable(q: q, city: city, lat: lat, lng: lng, page: page);
+    final data = await _getJson('/api/shops', {
       if (group != null && group.isNotEmpty) 'group': group,
       if (categoryId != null) 'category_id': categoryId,
       if (q != null && q.isNotEmpty) 'q': q,
@@ -90,25 +110,25 @@ class ApiService {
       if (lng != null) 'lng': lng,
       'page': page,
       'page_size': pageSize,
-    });
-    return Paged.fromJson(r.data as Map<String, dynamic>, (j) => Shop.fromJson(j));
+    }, cacheKey: cacheable ? shopsCacheKey(group: group, categoryId: categoryId, sort: sort) : null, scope: cacheable ? listScope(group: group, categoryId: categoryId) : null);
+    return Paged.fromJson(data as Map<String, dynamic>, (j) => Shop.fromJson(j));
   }
 
   Future<List<Shop>> hotShops({String? group, int? categoryId, int limit = 10}) async {
-    final r = await _dio.get('/api/shops/hot', queryParameters: {
+    final data = await _getJson('/api/shops/hot', {
       'limit': limit,
       if (group != null && group.isNotEmpty) 'group': group,
       if (categoryId != null) 'category_id': categoryId,
-    });
-    return (r.data as List).map((e) => Shop.fromJson(e as Map<String, dynamic>)).toList();
+    }, cacheKey: hotCacheKey(group: group, categoryId: categoryId), scope: listScope(group: group, categoryId: categoryId));
+    return (data as List).map((e) => Shop.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<List<MapMarker>> mapMarkers({String? group, int? categoryId}) async {
-    final r = await _dio.get('/api/shops/map', queryParameters: {
+    final data = await _getJson('/api/shops/map', {
       if (group != null && group.isNotEmpty) 'group': group,
       if (categoryId != null) 'category_id': categoryId,
-    });
-    return (r.data as List).map((e) => MapMarker.fromJson(e as Map<String, dynamic>)).toList();
+    }, cacheKey: categoryId == null ? mapCacheKey(group) : null, scope: categoryId == null ? listScope(group: group) : null);
+    return (data as List).map((e) => MapMarker.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<Shop> shopDetail(int id) async {
@@ -193,11 +213,12 @@ class ApiService {
   }
 
   Future<List<Review>> latestReviews({String? group, int limit = 10}) async {
-    final r = await _dio.get('/api/reviews/latest', queryParameters: {
+    // saved copy first, but always refreshed in the background: likes and comments change it without a version bump
+    final data = await _getJson('/api/reviews/latest', {
       'limit': limit,
       if (group != null && group.isNotEmpty) 'group': group,
-    });
-    return (r.data as List).map((e) => Review.fromJson(e as Map<String, dynamic>)).toList();
+    }, cacheKey: latestCacheKey(group), scope: listScope(group: group), revalidateAlways: true);
+    return (data as List).map((e) => Review.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<Review> createReview(int shopId, {required String content, double? pricePerPerson}) async {
@@ -295,12 +316,21 @@ class ApiService {
   }
 }
 
-final apiServiceProvider = Provider<ApiService>((ref) => ApiService(ref.watch(apiClientProvider)));
+final apiServiceProvider = Provider<ApiService>((ref) {
+  final cache = ref.watch(cacheServiceProvider.future);
+  return ApiService(ref.watch(apiClientProvider), cache: () => cache);
+});
 
 // ---------------- read providers ----------------
 
-final groupsProvider = FutureProvider<List<GroupDef>>((ref) => ref.watch(apiServiceProvider).groups());
-final categoriesProvider = FutureProvider<List<Category>>((ref) => ref.watch(apiServiceProvider).categories());
+final groupsProvider = FutureProvider<List<GroupDef>>((ref) {
+  ref.watch(cacheRevProvider('groups|tree'));
+  return ref.watch(apiServiceProvider).groups();
+});
+final categoriesProvider = FutureProvider<List<Category>>((ref) {
+  ref.watch(cacheRevProvider('categories|g=all'));
+  return ref.watch(apiServiceProvider).categories();
+});
 
 GroupDef? findGroup(List<GroupDef>? groups, String? key) {
   if (groups == null || key == null) return null;
@@ -344,19 +374,33 @@ class ShopQuery {
   int get hashCode => Object.hash(group, categoryId, q, city, sort, page);
 }
 
-final shopsProvider = FutureProvider.autoDispose.family<Paged<Shop>, ShopQuery>((ref, query) => ref.watch(apiServiceProvider).shops(
-      group: query.group,
-      categoryId: query.categoryId,
-      q: query.q,
-      city: query.city,
-      sort: query.sort,
-      page: query.page,
-    ));
+/// Reading a feed whose saved copy was just replaced in the background: the provider recomputes, finds the
+/// new copy on disk and returns it at once.
+final shopsProvider = FutureProvider.autoDispose.family<Paged<Shop>, ShopQuery>((ref, query) {
+  if (shopsCacheable(q: query.q, city: query.city, page: query.page)) ref.watch(cacheRevProvider(shopsCacheKey(group: query.group, categoryId: query.categoryId, sort: query.sort)));
+  return ref.watch(apiServiceProvider).shops(
+    group: query.group,
+    categoryId: query.categoryId,
+    q: query.q,
+    city: query.city,
+    sort: query.sort,
+    page: query.page,
+  );
+});
 
 /// group == null means all boards.
-final hotShopsProvider = FutureProvider.autoDispose.family<List<Shop>, String?>((ref, group) => ref.watch(apiServiceProvider).hotShops(group: group));
-final latestReviewsProvider = FutureProvider.autoDispose.family<List<Review>, String?>((ref, group) => ref.watch(apiServiceProvider).latestReviews(group: group));
-final mapMarkersProvider = FutureProvider.autoDispose.family<List<MapMarker>, String?>((ref, group) => ref.watch(apiServiceProvider).mapMarkers(group: group));
+final hotShopsProvider = FutureProvider.autoDispose.family<List<Shop>, String?>((ref, group) {
+  ref.watch(cacheRevProvider(hotCacheKey(group: group)));
+  return ref.watch(apiServiceProvider).hotShops(group: group);
+});
+final latestReviewsProvider = FutureProvider.autoDispose.family<List<Review>, String?>((ref, group) {
+  ref.watch(cacheRevProvider(latestCacheKey(group)));
+  return ref.watch(apiServiceProvider).latestReviews(group: group);
+});
+final mapMarkersProvider = FutureProvider.autoDispose.family<List<MapMarker>, String?>((ref, group) {
+  ref.watch(cacheRevProvider(mapCacheKey(group)));
+  return ref.watch(apiServiceProvider).mapMarkers(group: group);
+});
 final shopDetailProvider = FutureProvider.autoDispose.family<Shop, int>((ref, id) => ref.watch(apiServiceProvider).shopDetail(id));
 final shopReviewsProvider = FutureProvider.autoDispose.family<Paged<Review>, (int, int)>((ref, key) => ref.watch(apiServiceProvider).shopReviews(key.$1, page: key.$2));
 final similarProvider = FutureProvider.autoDispose.family<List<Shop>, int>((ref, id) => ref.watch(apiServiceProvider).similarShops(id));
@@ -399,11 +443,61 @@ Future<void> refreshAchievements(WidgetRef ref) async {
   }
 }
 
-final authUserIdProvider = Provider<int?>((ref) => ref.watch(authControllerProvider.select((s) => s.user?.id)));
 
 void invalidateShops(WidgetRef ref) {
+  ref.read(cacheServiceProvider).value?.markDirty(); // the user just changed something: next reads go to the server
   ref.invalidate(shopsProvider);
   ref.invalidate(hotShopsProvider);
   ref.invalidate(mapMarkersProvider);
   ref.invalidate(favoritesProvider);
 }
+
+/// One row of the cache management page: the saved copies of one board (null = entries spanning every board).
+class CacheBoardStat {
+  final String? group;
+  final int places;
+  final int bytes;
+  final int? savedAt;
+  const CacheBoardStat({required this.group, required this.places, required this.bytes, this.savedAt});
+
+  String get title {
+    final g = group;
+    return g == null ? '跨板块（全部 / 搜索等）' : XZColors.nameForGroup(g);
+  }
+}
+
+/// Per-board place counts and sizes of the current account's saved copies.
+final cacheStatsProvider = FutureProvider.autoDispose<List<CacheBoardStat>>((ref) async {
+  final uid = ref.watch(authUserIdProvider);
+  final store = ref.watch(cacheStoreProvider).value;
+  if (uid == null || store == null) return const [];
+  final catGroup = {for (final c in ref.watch(categoriesProvider).value ?? const <Category>[]) c.id: c.group};
+  final byGroup = <String?, List<CacheEntry>>{};
+  for (final e in await store.list(uid)) {
+    final g = RegExp(r'\|g=([^|]*)').firstMatch(e.key)?.group(1) ?? 'all';
+    String? board;
+    if (g != 'all') board = g.startsWith('cat') ? catGroup[int.tryParse(g.substring(3)) ?? 0] : g;
+    (byGroup[board] ??= <CacheEntry>[]).add(e);
+  }
+  final out = byGroup.entries.map((x) {
+    var latest = 0;
+    for (final e in x.value) {
+      if (e.savedAt > latest) latest = e.savedAt;
+    }
+    return CacheBoardStat(
+      group: x.key,
+      places: x.value.fold<int>(0, (n, e) => e.placeCount > n ? e.placeCount : n), // the fullest copy
+      bytes: x.value.fold<int>(0, (n, e) => n + e.bytes),
+      savedAt: latest == 0 ? null : latest,
+    );
+  }).toList();
+  int byBoard(CacheBoardStat a, CacheBoardStat b) {
+    final (ga, gb) = (a.group, b.group);
+    if (ga == null) return gb == null ? 0 : 1;
+    if (gb == null) return -1;
+    return ga.compareTo(gb);
+  }
+
+  out.sort(byBoard);
+  return out;
+});

@@ -5,6 +5,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../core/api.dart';
 import '../../core/auth.dart';
+import '../../core/cache.dart';
 import '../../core/config.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
@@ -22,6 +23,7 @@ class MeTab extends ConsumerWidget {
     final update = ref.watch(updateControllerProvider);
     final wantCount = ref.watch(favoritesProvider(('want', null))).value?.total;
     final beenCount = ref.watch(favoritesProvider(('been', null))).value?.total;
+    final cachePrefs = ref.watch(cacheSettingsProvider);
     if (user == null) return const SizedBox.shrink();
     final reviewCount = myReviews.value?.total ?? user.reviewCount;
     return Scaffold(
@@ -95,6 +97,17 @@ class MeTab extends ConsumerWidget {
                 subtitle: const Text('头像、昵称、真实姓名、手机、微信', style: TextStyle(fontSize: 12)),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => context.push('/me/edit'),
+              ),
+              const Divider(height: 1, indent: 56),
+              ListTile(
+                leading: const Icon(Icons.offline_pin_outlined, color: XZColors.primary),
+                title: const Text('缓存与离线'),
+                subtitle: Text(
+                  cachePrefs.when(data: (p) => p.enabled ? '已开启 · 按板块查看占用并清空' : '未开启 · 开启后秒开、省流量', loading: () => '按板块查看占用并清空', error: (_, __) => '按板块查看占用并清空'),
+                  style: const TextStyle(fontSize: 12),
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push('/me/cache'),
               ),
               const Divider(height: 1, indent: 56),
               ListTile(

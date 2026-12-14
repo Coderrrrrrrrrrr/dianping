@@ -3,10 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
+import '../../core/cache.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../me/cache_page.dart';
 
 /// Keeps the search/filter state for the places list page.
 class ShopsFilter {
@@ -59,6 +61,7 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
   bool _hasMore = true;
   bool _loadingMore = false;
   bool _firstLoaded = false;
+  String? _loadError; // why the list is empty when a load failed (offline on a query that was never cached)
   bool _initialized = false;
 
   @override
@@ -128,6 +131,7 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
           );
       if (!mounted || gen != _reqGen) return;
       setState(() {
+        _loadError = null;
         if (page == 1) {
           _items
             ..clear()
@@ -146,8 +150,10 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
         setState(() {
           _loadingMore = false;
           _firstLoaded = true;
+          // nothing on screen and nothing saved for this query (e.g. offline on a first visit): say why
+          _loadError = _items.isEmpty ? errorMessage(e) : null;
         });
-        toast(context, errorMessage(e));
+        if (_items.isNotEmpty) toast(context, errorMessage(e));
       }
     }
   }
@@ -157,6 +163,14 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
     final filter = _filter;
     final groups = ref.watch(groupsProvider).value ?? const <GroupDef>[];
     final activeGroup = findGroup(groups, filter.group);
+    // A cached list is reloaded when a background refresh replaced its saved copy, and says so when it is on
+    // screen because the network is down.
+    final cacheKey = shopsCacheable(q: filter.q, city: filter.city, page: 1) ? shopsCacheKey(group: filter.group, categoryId: filter.categoryId, sort: filter.sort) : null;
+    if (cacheKey != null) {
+      ref.listen(cacheRevProvider(cacheKey), (prev, next) {
+        if (prev != next) _reset();
+      });
+    }
     final subCats = activeGroup != null ? activeGroup.categories : const <Category>[];
     final accent = activeGroup != null ? XZColors.forGroup(activeGroup.key, hex: activeGroup.color) : XZColors.primary;
 
@@ -200,6 +214,7 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
       ),
       body: Column(
         children: [
+          if (cacheKey != null) CacheOfflineNote(cacheKey),
           // Level 1: four boards
           SizedBox(
             height: 44,
@@ -290,12 +305,14 @@ class _ShopsPageState extends ConsumerState<ShopsPage> {
           ),
           Expanded(
             child: _firstLoaded && _items.isEmpty
-                ? EmptyView(
-                    text: filter.q.isEmpty
-                        ? (activeGroup == null ? '还没有地点，点右上角「+」添加第一处' : '「${activeGroup.name}」里还没有地点，点右上角「+」添加')
-                        : '没有找到「${filter.q}」相关的地点',
-                    icon: XZColors.iconForGroup(filter.group),
-                  )
+                ? (_loadError != null
+                    ? ErrorView(message: _loadError!, onRetry: () => _reset())
+                    : EmptyView(
+                        text: filter.q.isEmpty
+                            ? (activeGroup == null ? '还没有地点，点右上角「+」添加第一处' : '「${activeGroup.name}」里还没有地点，点右上角「+」添加')
+                            : '没有找到「${filter.q}」相关的地点',
+                        icon: XZColors.iconForGroup(filter.group),
+                      ))
                 : RefreshIndicator(
                     onRefresh: _reset,
                     child: ListView.separated(

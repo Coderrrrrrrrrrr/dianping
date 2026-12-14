@@ -132,3 +132,6 @@ String errorMessage(Object e) {
   }
   return '出错了：$e';
 }
+
+/// The Dio client (bearer token, refresh on 401). Defined here so the cache layer can use it without a cycle.
+final apiClientProvider = Provider<Dio>((ref) => createApiClient(ref));

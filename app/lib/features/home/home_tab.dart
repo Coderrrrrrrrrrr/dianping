@@ -3,11 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
+import '../../core/cache.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/utils.dart';
 import '../../core/widgets.dart';
+import '../me/cache_page.dart';
 
 class HomeTab extends ConsumerStatefulWidget {
   const HomeTab({super.key});
@@ -18,6 +20,15 @@ class HomeTab extends ConsumerStatefulWidget {
 
 class _HomeTabState extends ConsumerState<HomeTab> {
   String? _selectedGroup; // null = all boards
+
+  @override
+  void initState() {
+    super.initState();
+    // the gentle one-time question about keeping a local copy of what the app downloads
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) maybeAskCacheConsent(ref, context);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -40,6 +51,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
         bottom: false,
         child: RefreshIndicator(
           onRefresh: () async {
+            ref.read(cacheServiceProvider).value?.markDirty(); // an explicit refresh asks the server
             ref.invalidate(groupsProvider);
             ref.invalidate(categoriesProvider);
             ref.invalidate(hotShopsProvider);
@@ -178,6 +190,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
                     ),
                   ),
                 ),
+              SliverToBoxAdapter(child: CacheOfflineNote(hotCacheKey(group: _selectedGroup))),
               SliverToBoxAdapter(
                 child: SectionTitle(
                   title: activeGroup == null ? '热门地点' : '${activeGroup.emoji} ${activeGroup.name}热门',

@@ -10,6 +10,7 @@ import '../features/home/home_tab.dart';
 import '../features/home/shell.dart';
 import '../features/map/map_tab.dart';
 import '../features/me/achievements_page.dart';
+import '../features/me/cache_page.dart';
 import '../features/me/edit_profile_page.dart';
 import '../features/me/me_tab.dart';
 import '../features/me/my_reviews_page.dart';
@@ -86,6 +87,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(path: '/me/edit', builder: (_, __) => const EditProfilePage()),
       GoRoute(path: '/me/achievements', builder: (_, __) => const AchievementsPage()),
+      GoRoute(path: '/me/cache', builder: (_, __) => const CachePage()),
     ],
   );
 });
