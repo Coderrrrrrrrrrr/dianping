@@ -275,3 +275,15 @@ users · categories(name, dims) · shops(name, category, address, city, district
 ### 11.5 接口
 
 `GET /api/me/achievements`（积分、称号、四板块进度、徽章、规则、最近 30 条明细）、`GET /api/achievements/leaderboard`（好友榜）；`POST /api/shops` 与 `POST /api/shops/{id}/reviews` 的响应附带本次 `points` 结果；所有用户公开信息（点评作者、评论、通知、用户主页）带 `points / title / tier / title_group`。传图接口保持旧列表形状（老版本 App 兼容），客户端从积分摘要读回首图加分。
+
+## 12. 分享链接导入（2026-12-14 修复 · 服务端热修，无需升级 App）
+
+`POST /api/geo/import_link` 接收「链接或整段分享文字」，返回名称、地址、城市 / 区县、BD-09 坐标（6 位小数），百度地点另带 `uid`（用于查重）与电话。
+
+- **整段分享文字可用**：从文本里按 ASCII 字符集提取第一个 http(s) 链接（含裸逗号——百度 `location=lat,lng`、腾讯 `coord:lat,lng` 都带裸逗号），链接后面紧跟的中文不会被吞掉；没有协议头的 `surl.amap.com/xxx` 也认。分享文字里的第一行文字（如「航空小区」）在链接本身不含名称时作为名称兜底。
+- **逐跳解析重定向链**：短链的落地页是空的 JS 壳，有用信息在中途的跳转里，所以每一跳的 URL 都交给解析器——
+  - 高德 `surl.amap.com/xxx` → `wb.amap.com/?p=<POI_ID>,<纬度>,<经度>,<名称>,<地址>`（GCJ-02），最终落到 `www.amap.com/ssr/place/<id>`；
+  - 百度 `j.map.baidu.com/x/y` → `map.baidu.com/?newmap=1&s=inf%26uid%3D<uid>`（uid 藏在被编码的 `s` 参数里）→ 百度地点详情接口（名称、地址、电话、城市 / 区县）。
+- **其他支持的形态**：`uri.amap.com/marker|navigation|search`、`ditu.amap.com/regeo?lng=&lat=`、`amap.com/place/<id>?name=`（配置了高德 Web Key 时精确取点，否则用名称去百度找候选让用户确认）、`api.map.baidu.com/marker|geocoder`、`map.baidu.com/poi/<名称>/@墨卡托坐标`、任何带 `uid` 的百度链接、百度搜索分享 `s=…wd=…`（给出候选）、`apis.map.qq.com/uri/v1/marker`（腾讯，GCJ-02）与 `map.qq.com?pointx=&pointy=`。
+- **补全**：有坐标但没有城市 / 区县时，用百度逆地理编码补上城市、区县（链接自带的地址优先保留）。
+- **踩坑记录**：原先只解析最终落地 URL，高德短链到落地页时查询参数已丢失 → 一直报「链接里没有地点名称」；提取链接的正则字符集缺逗号 → 腾讯 / 百度带裸逗号的链接被截断。腾讯短链（非 URI 格式）尚无真实样本，遇到会在落地上报「暂不支持」。

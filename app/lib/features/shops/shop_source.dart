@@ -154,7 +154,7 @@ Future<Map<String, String>?> resolveShareLink(BuildContext context, ApiService a
         child: ListView(shrinkWrap: true, children: [
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text('这是高德的地点页链接，请在百度地图的地点里确认一家：', style: TextStyle(fontSize: 13, color: Colors.black54)),
+            child: Text('链接指向的地点需要你确认一下：', style: TextStyle(fontSize: 13, color: Colors.black54)),
           ),
           for (final p in cands)
             ListTile(
@@ -173,14 +173,15 @@ Future<Map<String, String>?> resolveShareLink(BuildContext context, ApiService a
     'address': (j['address'] ?? '').toString(),
     'city': (j['city'] ?? '').toString(),
     'district': (j['district'] ?? '').toString(),
-    'lat': (j['lat'] as num?)?.toString() ?? '',
-    'lng': (j['lng'] as num?)?.toString() ?? '',
+    'lat': (j['lat'] as num?)?.toStringAsFixed(6) ?? '',
+    'lng': (j['lng'] as num?)?.toStringAsFixed(6) ?? '',
     'uid': (j['uid'] ?? '').toString(),
     'phone': (j['phone'] ?? '').toString(),
   };
 }
 
-/// Asks for a share link, resolves it, returns the prefill (or null when cancelled / on error).
+/// Asks for a share link (or the whole share text the map apps copy), resolves it, returns the prefill
+/// (or null when cancelled / on error).
 Future<Map<String, String>?> promptShareLink(BuildContext context, ApiService api) async {
   final ctl = TextEditingController();
   final url = await showDialog<String>(
@@ -190,8 +191,14 @@ Future<Map<String, String>?> promptShareLink(BuildContext context, ApiService ap
       content: TextField(
         controller: ctl,
         autofocus: true,
-        maxLines: 3,
-        decoration: const InputDecoration(hintText: '高德地图 / 百度地图的分享链接', isDense: true),
+        maxLines: 4,
+        minLines: 2,
+        keyboardType: TextInputType.multiline,
+        decoration: const InputDecoration(
+          // the map apps copy "name / type / address / link" as several lines: the server finds the link in it
+          hintText: '直接粘贴高德 / 百度 / 腾讯地图分享出来的整段文字或链接',
+          isDense: true,
+        ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),

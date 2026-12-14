@@ -13,7 +13,8 @@
 # scroll the list (swipe above the keyboard) and use the app's own 返回 button. `input text` turns a space
 # into a key event separator (use %s for spaces); Gboard may append suggestions.
 $script:adb = 'D:\AndroidSDK\platform-tools\adb.exe'
-$script:tmp = Join-Path $PSScriptRoot '.tmp'
+$script:tmp = Join-Path (Split-Path -Parent $PSScriptRoot) '.tmp'   # deploy/.tmp (git-ignored scratch)
+New-Item -ItemType Directory -Force -Path $script:tmp | Out-Null
 
 function Shot($serial, $name) {
     & $script:adb -s $serial shell screencap -p /sdcard/_xz_shot.png 2>$null | Out-Null

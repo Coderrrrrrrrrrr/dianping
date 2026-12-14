@@ -1,6 +1,6 @@
 # 小众点评 · 进度记录
 
-> 最后更新：2026-12-13 16:20（Asia/Shanghai）
+> 最后更新：2026-12-14 21:55（Asia/Shanghai）
 > 续接时先读本文件，再读 `docs/DESIGN.md`（设计；§10 是 v2 方案，§10.8 是已确认的决策，§11 是成就系统）和 `docs/OPERATIONS.md`（部署/打包/真机调试）。
 
 ## 下一步（断点 4：客户端缓存）
@@ -19,6 +19,17 @@
 ## 一句话现状
 
 **最新版 `v1.3.0(11)`（成就系统）已上线，稳定版 `main` = `v1.2.1(10)`**。`https://xz.justbuy.cloud/apks/11-245b7e490fe3611b4abc6ad0c9495ec9.apk`（朋友在旧版 App 里点「检查更新」即可升级）。四大板块、公开/私密（城市级 🔒 模糊 + 后台透明）、分色地图图钉、积分 / 称号 / 徽章 / 好友榜均已真机验证（S8 通用包 + 模拟器写入流程）。线上库里有 Administrator 自己的测试数据：地点「test」+ emutest 的点评（emutest 已有 20 分 /「吃喝新手」），**不要清理**；账号 `emufriend` 是从未登录的旧测试号，也不要动。
+
+## 2026-12-14 晚：分享链接导入修复（服务端热修，已上线）
+
+- **问题**：App 里「分享链接导入」解析不出地点。用 Administrator 给的两条样本复现：
+  - 高德 `https://surl.amap.com/2mDV9CV41t356`（分享文字是「航空小区 / 住宅区 / 日新路2280号 / 链接」四行）：短链 302 到 `wb.amap.com/?p=POI_ID,纬度,经度,航空小区,日新路2280号`（**信息全在这一跳**），最终落地页 `www.amap.com/ssr/place/ID` 是纯 JS 壳、查询参数已丢失；旧代码只解析最终 URL → 一直报「链接里没有地点名称」。
+  - 百度 `https://j.map.baidu.com/9c/UtEK`：302 到 `map.baidu.com/?newmap=1&s=inf%26uid%3D<uid>`，uid 藏在被编码的 `s` 参数里，旧解析器不认识。
+  - 排查中还发现提取链接的正则字符集**缺逗号**：腾讯 `coord:lat,lng`、百度 `location=lat,lng` 这类带裸逗号的链接会被截断（本地单测用 mock 的 history 曾掩盖这个问题，已补「实际请求的 URL 必须等于完整链接」断言）。
+- **修复（`server/app/routers/links.py` 重写解析部分）**：整段分享文字按 ASCII 字符集提取链接（含裸逗号、无协议头短链）；**逐跳解析重定向链**；新增高德 `wb.amap.com/?p=`、`ditu.amap.com/regeo`、百度 `s` 参数里的 `uid` / `wd`、任意百度链接里的 `uid`、**腾讯地图** `apis.map.qq.com/uri/v1/marker` 与 `map.qq.com?pointx=&pointy=`；有坐标缺城市 / 区县时用百度逆地理编码补全；坐标统一 6 位小数。pytest **27 passed**（`test_links.py` 用真实跳转链做离线夹具）。设计见 DESIGN.md §12。
+- **验证**：线上（腾讯云服务器出口）5 种形态全部 200——高德整段分享文字、链接后紧跟中文和中文标点、百度短链（解析出「茄子恰恰·新云南山野菜(万象城店)」+ 电话 + uid）、百度 marker 裸逗号链接、腾讯 marker URI；模拟器 + 已安装的 **1.3.0 App**（未升级）走完整流程：粘贴百度短链 / 高德短链 → 「添加地点」表单的名称、城市、区县、地址、经纬度、电话全部自动填好。临时账号已按 id 精确删除，没有创建任何测试地点。
+- **客户端（未发版，随下一个版本发布）**：`promptShareLink` 输入框改为多行、提示「直接粘贴…整段文字或链接」；候选确认框文案改为通用；坐标按 6 位小数回填。**服务端修复对现有 1.3.0 立即生效，不需要为此发新包。**
+- **还缺的样本**：腾讯地图 App 里「分享」出来的真实短链（不是 URI 格式）没有样本，尚未验证；高德「分享位置」（非地点）与百度「路线分享」只做了基础处理。遇到解析不了的链接时，把整段分享文字发给 Administrator 即可补。
 
 ## 2026-12-13 下午：成就系统 v1.3.0(11)
 
@@ -93,10 +104,10 @@
 - 写点评页从首页进入时「换一处」会丢失 `group` 参数（小问题，做缓存版时顺手修）。
 - 通用包验证：S8 是 arm64，`install -r` 通用包会按 arm64 运行；纯 32 位机型未实机验证。
 - 高德地点页链接目前靠百度候选，用户若有高德 Web 服务 Key 可精确解析：`set-env.ps1 -Name XZ_AMAP_WEB_KEY -Value …`。
-- 腾讯地图分享链接未做（用户暂无样本）。
+- 腾讯地图：`apis.map.qq.com/uri/v1/marker` 与带 `pointx / pointy` 的落地链接已支持（2026-12-14）；腾讯 App 分享出来的其他短链格式尚无样本，未验证。
 - GitHub `main` 分支目前是 `v1.2.1`（`a8caa33`），最新代码（`v1.3.0` 成就系统）在 `dev/2026-12-13`，待用户同意后再决定是否合并进 `main`。
 - 成就系统已知限制：地点「删除」并「补录」会重新按新地点计分；目前只通过「重复百度地点不计分 + 管理员删除/合并扣回」防刷，未做更复杂的风控（十来个朋友自用够用）。
-- 模拟器自动化验证：AVD `xz35`（API 35 x86_64）可用于写入流程测试（不碰 S8 上登录的账号），无头启动命令 `& 'D:\AndroidSDK\emulator\emulator.exe' -avd xz35 -no-snapshot -no-boot-anim -no-audio -no-window -gpu swiftshader_indirect`，配 `deploy/scripts/ui-helper.ps1`；注意无头模式不渲染百度地图。
+- 模拟器自动化验证：AVD `xz35`（API 35 x86_64）可用于写入流程测试（不碰 S8 上登录的账号），无头启动命令 `& 'D:\AndroidSDK\emulator\emulator.exe' -avd xz35 -no-snapshot -no-boot-anim -no-audio -no-window -gpu swiftshader_indirect`，配 `deploy/scripts/ui-helper.ps1`（截图与 UI 导出落在 `deploy/.tmp/`）；注意无头模式不渲染百度地图。
 
 ## 速查
 
