@@ -9,12 +9,6 @@ import '../../core/utils.dart';
 import '../../core/widgets.dart';
 
 const _boardOrder = ['food', 'play', 'source', 'life'];
-const _ruleHelp = {
-  'place_new': '录入一个新地点（每个地点只计一次）',
-  'place_meta': '地点的板块专属信息填写完整',
-  'place_photos': '地点第一次有照片',
-  'first_review': '给还没人点评的地点写第一条点评',
-};
 
 /// 我的成就: points, per-board titles and progress, badges, points history and the friends leaderboard.
 class AchievementsPage extends StatelessWidget {
@@ -239,13 +233,13 @@ class _RulesCard extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 3),
             child: Row(children: [
               SizedBox(width: 46, child: Text('+${l['delta']}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: XZColors.primary))),
-              Expanded(child: Text(_ruleHelp[l['reason']] ?? l['text'].toString(), style: const TextStyle(fontSize: 13))),
+              Expanded(child: Text(l['text'].toString(), style: const TextStyle(fontSize: 13))),
             ]),
           ),
         if (tiers.isNotEmpty) ...[
           const SizedBox(height: 8),
           Text(
-            '每个板块按自己的积分授予称号：${tiers.map((t) => '≥${t['at']} ${t['name']}').join(' · ')}。地点被删除或合并、点评被删除时，相应积分会扣回。',
+            '每个板块按自己的积分授予称号：${tiers.map((t) => '≥${t['at']} ${t['name']}').join(' · ')}。资料齐全指名称、城市、地址或坐标、板块专属信息都填了。地点被删除或合并、点评或评论被删除、收藏被取消时，相应积分会扣回；管理员判定位置不准确的地点也会撤销加分。',
             style: const TextStyle(fontSize: 12, color: Colors.black54, height: 1.45),
           ),
         ],
@@ -369,7 +363,7 @@ class _LeaderboardTab extends ConsumerWidget {
                 ]),
               ),
               const SizedBox(height: 8),
-              Text('共 ${lb.totalPlayers} 位朋友上榜 · 积分来自录入新地点、补全信息、传图和首条点评', textAlign: TextAlign.center, style: const TextStyle(fontSize: 11.5, color: Colors.black45)),
+              Text('共 ${lb.totalPlayers} 位朋友上榜 · 积分来自贡献新地点，以及你的地点被评论、收藏、分享和你评论他人', textAlign: TextAlign.center, style: const TextStyle(fontSize: 11.5, color: Colors.black45)),
             ],
             const SizedBox(height: 24),
           ],

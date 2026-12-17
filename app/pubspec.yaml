@@ -1,7 +1,7 @@
 name: xiaozhong_dianping
 description: "小众点评 —— 朋友圈子的店铺点评 App（AI 打分）"
 publish_to: 'none'
-version: 1.4.0+12
+version: 1.5.0+13
 
 environment:
   sdk: ^3.13.2
@@ -9,6 +9,7 @@ environment:
 dependencies:
   cached_network_image: ^4.1.1
   crypto: ^3.0.8
+  device_info_plus: ^13.3.0
   dio: ^5.11.1
   flutter:
     sdk: flutter
@@ -26,6 +27,7 @@ dependencies:
   package_info_plus: ^10.2.2
   path_provider: ^2.1.6
   permission_handler: 12.0.1
+  share_plus: ^13.3.1
   shared_preferences: ^2.5.6
   url_launcher: ^6.3.3
 

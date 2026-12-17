@@ -274,6 +274,11 @@ class ApiService {
     return Paged.fromJson(r.data as Map<String, dynamic>, (j) => Shop.fromJson(j));
   }
 
+  /// Reports that the user shared this place through the system share sheet (the creator's 被分享 points).
+  Future<void> shareShop(int shopId) async {
+    await _dio.post('/api/shops/$shopId/share');
+  }
+
   // ---- achievements ----
   Future<AchievementSummary> myAchievements() async => AchievementSummary.fromJson((await _dio.get('/api/me/achievements')).data as Map<String, dynamic>);
 

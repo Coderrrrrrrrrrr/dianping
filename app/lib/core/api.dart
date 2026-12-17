@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'auth.dart';
 import 'config.dart';
+import 'device.dart';
 
 /// Error with a user-facing message extracted from the API response.
 class ApiException implements Exception {
@@ -70,6 +71,8 @@ Dio createApiClient(Ref ref) {
         if (token != null && token.isNotEmpty) {
           options.headers['Authorization'] = 'Bearer $token';
         }
+        // the device whitelist (DESIGN.md §13): every call names this installation
+        options.headers.addAll(Device.info?.headers ?? const <String, String>{});
         handler.next(options);
       },
       onError: (e, handler) async {
@@ -77,6 +80,11 @@ Dio createApiClient(Ref ref) {
         final path = e.requestOptions.path;
         final sentAuth = e.requestOptions.headers['Authorization']?.toString();
         final isAuthCall = path.contains('/api/auth/login') || path.contains('/api/auth/refresh') || path.contains('/api/auth/register');
+        // the server refused this device (not approved / unbound): the router shows the device page
+        final blocked = response?.statusCode == 403 ? deviceErrorOf(response?.data) : null;
+        if (blocked != null && !isAuthCall && ref.read(authControllerProvider).isLoggedIn) {
+          ref.read(deviceStateProvider.notifier).blocked(blocked, _extractDetail(response?.data));
+        }
         if (response?.statusCode == 401 && !isAuthCall) {
           final current = 'Bearer ${ref.read(authControllerProvider).accessToken ?? ''}';
           // Only react if this request carried the token we still hold; stale/anonymous

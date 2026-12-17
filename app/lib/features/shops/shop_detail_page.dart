@@ -9,6 +9,7 @@ import '../../core/api.dart';
 import '../../core/config.dart';
 import '../../core/models.dart';
 import '../../core/points_ui.dart';
+import 'share_shop.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/utils.dart';
@@ -113,6 +114,11 @@ class _ShopDetailPageState extends ConsumerState<ShopDetailPage> {
                   pinned: true,
                   title: Text(shop.name, style: const TextStyle(fontSize: 16)),
                   actions: [
+                    IconButton(
+                      icon: const Icon(Icons.ios_share),
+                      tooltip: '分享',
+                      onPressed: () => shareShop(context, ref, shop),
+                    ),
                     if (shop.canEdit)
                       IconButton(
                         icon: const Icon(Icons.edit_outlined),

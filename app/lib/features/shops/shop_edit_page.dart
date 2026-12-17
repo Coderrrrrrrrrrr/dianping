@@ -258,21 +258,7 @@ class _ShopEditPageState extends ConsumerState<ShopEditPage> {
         award = earned;
         if (existed && mounted) toast(context, '这个地点已经有人添加过了，直接用现有的');
       }
-      if (_photos.isNotEmpty) {
-        // The photo endpoint keeps its list shape for older apps: the first-photo bonus (+5) is read back
-        // from the points summary instead, so it can be shown together with the points of a new place.
-        final before = (await api.myAchievements()).points;
-        await api.uploadShopPhotos(shopId, _photos);
-        final after = await api.myAchievements();
-        final gain = after.points - before;
-        if (gain > 0) {
-          award = (award ?? const PointsAward()).copyWith(
-            granted: (award?.granted ?? 0) + gain,
-            total: after.points,
-            events: [...?award?.events, {'delta': gain, 'reason': 'place_photos', 'text': '地点首次有照片'}],
-          );
-        }
-      }
+      if (_photos.isNotEmpty) await api.uploadShopPhotos(shopId, _photos); // part of a complete place, no extra points
       invalidateShops(ref);
       ref.invalidate(shopDetailProvider(shopId));
       if (!mounted) return;

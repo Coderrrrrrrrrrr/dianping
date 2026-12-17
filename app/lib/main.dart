@@ -1,13 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
+import 'core/device.dart';
 import 'core/router.dart';
 import 'core/theme.dart';
 import 'features/updates/update_service.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // the installation id must exist before the first API call (device whitelist, DESIGN.md §13)
+  var version = '';
+  try {
+    version = (await PackageInfo.fromPlatform()).version;
+  } catch (_) {}
+  await Device.load(appVersion: version);
   runApp(const ProviderScope(child: XiaoZhongApp()));
 }
 
