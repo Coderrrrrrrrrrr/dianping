@@ -43,9 +43,12 @@ powershell -ExecutionPolicy Bypass -File deploy\scripts\set-env.ps1 -Show
 # 1) 改版本号：编辑 app/pubspec.yaml 的 version: x.y.z+N
 # 2) 构建并复制到 release/
 powershell -ExecutionPolicy Bypass -File deploy\scripts\build-apk.ps1
-# 3) 发布到服务器（App 内更新可见）
-powershell -ExecutionPolicy Bypass -File deploy\scripts\publish-apk.ps1 -Apk release\xiaozhong-x.y.z-N-arm64.apk -VersionName x.y.z -VersionCode N -Notes "更新说明"
+# 3) 先装到模拟器 / 真机冷启动走一遍，再发布到服务器（App 内更新可见）
+powershell -ExecutionPolicy Bypass -File deploy\scripts\publish-apk.ps1 -Apk release\xiaozhong-x.y.z-N-universal.apk -VersionName x.y.z -VersionCode N -Notes "更新说明" [-Force]
 ```
+
+- `-Force` 把这一版标记为强制更新：旧版 App 弹出的更新框不能关掉，必须升级才能继续用（涉及登录 / 鉴权变更的版本必须加）。
+- **顺序是「先验证、后发布」**：2026-12-18 的 `1.5.0(13)` 第一版就是没先冷启动验证就发布了，设备标识生成里一个下标错误让新装 / 升级后的 App 卡在启动页，只得重打重发并删掉坏包。
 
 本机构建的特殊处理（换机器需重做）：
 - `deploy/scripts/patch-plugins.ps1`：把百度地图插件、flutter_image_compress_common 写死的 compileSdk 35/34 改为 36（本机只有 36，且 Google 下载源不可达）。
@@ -70,7 +73,14 @@ powershell -ExecutionPolicy Bypass -File deploy\scripts\publish-apk.ps1 -Apk rel
 地址 `https://xz.justbuy.cloud/admin`，账号 `admin`，初始密码保存在 `deploy/.secret/admin-password.txt`。
 修改管理员密码：登录后台 → 「用户」页找到 admin → 「重置密码」，会显示一次性新密码（.env 里的 `XZ_ADMIN_PASSWORD` 只在首次建库时生效）。
 
-功能：概览 · 用户（查看真实姓名/手机/微信、封禁、重置密码、删除）· 店铺（编辑、隐藏、删除、合并重复）· 点评（查看 AI 结果、人工改分、隐藏/删除、重新打分）· 品类与维度 · AI 评分（改规则提示词、换模型、一键重打分、失败重试）· App 版本（上传 APK 发布更新）。
+功能：概览 · 用户（查看真实姓名/手机/微信、封禁、重置密码、删除、调整积分）· **设备**（设备白名单：批准 / 解绑，概览页有待批准数量）· 店铺（编辑、隐藏、删除、合并重复、**撤销加分**）· 点评（查看 AI 结果、人工改分、隐藏/删除、重新打分）· 品类与维度 · AI 评分（改规则提示词、换模型、一键重打分、失败重试）· App 版本（上传 APK 发布更新、勾选「强制更新」）。
+
+### 设备白名单（`v1.5.0` 起）
+
+- 每个账号只有 1 台已批准设备，同一台设备只能绑定一个账号。朋友换手机：在「设备」页**解绑**旧设备 → 对方在新手机登录后在「设备」页**批准**（批准会自动解绑该账号原来的设备）。
+- 部署前已存在的账号，升级后第一台设备自动批准；之后注册的账号首次登录都需要批准。
+- 旧版 App（≤ 1.4.0）会被拒绝并提示升级；「检查更新」和下载安装包不受影响。
+- **应急关闭**：服务器 `.env` 里加 `XZ_DEVICE_GATE=0` 并重启容器（`docker restart xiaozhong`），整个白名单立即失效，App 回到不校验设备的旧状态；排查完再删掉这行重启即可恢复。
 
 ## 6. 真机调试（三星 Galaxy S8）
 

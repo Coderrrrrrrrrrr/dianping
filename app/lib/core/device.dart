@@ -51,13 +51,13 @@ class Device {
     return _info = DeviceInfo(id: id, androidId: androidId, model: model, appVersion: appVersion);
   }
 
+  /// 32 hex characters (a uuid without dashes): long enough to be unique, short enough for a path segment.
   static String _newId() {
     final r = Random.secure();
     final b = List<int>.generate(16, (_) => r.nextInt(256));
-    b[6] = (b[6] & 0x0f) | 0x40; // uuid v4
+    b[6] = (b[6] & 0x0f) | 0x40; // uuid v4 shape
     b[8] = (b[8] & 0x3f) | 0x80;
-    final h = b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
-    return '${h.substring(0, 8)}${h.substring(9, 13)}${h.substring(14, 18)}${h.substring(19, 23)}${h.substring(24, 36)}';
+    return b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
   }
 }
 
