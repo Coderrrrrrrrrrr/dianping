@@ -47,6 +47,16 @@
 </div>
 
 <div class="card">
+  <h2 style="margin-top:0">撤销加分</h2>
+  <p class="muted">地点被判定为「位置不准确」等时使用：扣回这个地点带来的建点加分（地点保留，之后不再重复计分）。重复提交请用下面的「合并」，会一并扣回。</p>
+  {% if s.points_revoked %}<p><span class="badge err">已撤销加分</span></p>{% endif %}
+  <form method="post" action="/admin/shops/{{ s.id }}/revoke-points" data-confirm="确定撤销这个地点的加分？会记入积分流水。">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="row"><input type="text" name="reason" placeholder="原因，如：位置不准确" style="width:180px" {{ 'disabled' if s.points_revoked }}><button class="btn" {{ 'disabled' if s.points_revoked }}>撤销加分</button></div>
+  </form>
+</div>
+
+<div class="card">
   <h2 style="margin-top:0">合并重复地点</h2>
   <p class="muted">把这个地点的点评、收藏、照片全部转移到另一个地点，然后隐藏当前地点。</p>
   <form method="post" action="/admin/shops/{{ s.id }}/merge" data-confirm="确定合并？此操作不可撤销。">

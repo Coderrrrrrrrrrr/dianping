@@ -7,10 +7,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .achievements import backfill
 from .ai.worker import start_worker, stop_worker
 from .config import get_settings
 from .db import Base, engine
+from .devices import gate as device_gate
 from .migrate import migrate
 from .routers import achievements, app as app_routes
 from .routers import auth, baidu, links, me, reviews, shops, users
@@ -24,12 +24,6 @@ async def lifespan(app: FastAPI):
     Base.metadata.create_all(engine)
     migrate(engine)
     seed()
-    try:
-        counts = backfill()
-        if any(counts.values()):
-            logging.getLogger("xz.achievements").info("backfilled achievements: %s", counts)
-    except Exception:  # noqa: BLE001 - a ledger backfill problem must never keep the API down
-        logging.getLogger("xz.achievements").exception("achievement backfill failed")
     start_worker()
     yield
     stop_worker()
@@ -45,6 +39,8 @@ def create_app() -> FastAPI:
         redoc_url=None,
         openapi_url="/api/openapi.json" if settings.is_dev else None,
     )
+    # every /api call must come from a logged-in account on its approved device (DESIGN.md §13)
+    app.middleware("http")(device_gate)
     if settings.cors_origins:
         app.add_middleware(
             CORSMiddleware,

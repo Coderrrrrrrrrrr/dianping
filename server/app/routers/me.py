@@ -3,7 +3,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import joinedload
 
-from ..achievements import check_popular
+from ..achievements import check_popular, settle_favorite
 from ..ai.profile import recompute_shop
 from ..deps import CurrentUser, DbSession
 from ..models import Favorite, Notification, ReviewComment, Shop
@@ -36,6 +36,8 @@ def set_favorite(shop_id: int, body: FavoriteIn, user: CurrentUser, db: DbSessio
         check_popular(db, shop)  # achievements: the creator's place reached POPULAR_FAVORITES saves
     else:
         fav.kind = body.kind
+    db.flush()
+    settle_favorite(db, shop, user.id)  # achievements: the creator's +2 per kind follows the favourite
     bump_category_data(db, shop.category_id)
     db.commit()
     return {"shop_id": shop_id, "favorited": body.kind if body.kind != "none" else None}

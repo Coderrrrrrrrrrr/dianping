@@ -1,11 +1,18 @@
 """Achievements: points for recording new places, per-board titles and one-off badges.
 
-Owner-confirmed rules (2026-12-13):
+Owner-confirmed rules (revised 2026-12-17, DESIGN.md §11.1; nothing is backfilled for old data):
 
-    place_new     +10   录入一个新地点（每个地点只计一次；重复、被合并、被删除的地点不计或扣回）
-    place_meta     +5   该地点的板块专属信息填写完整（最多算 3 项；板块字段不足 3 项时填满即可；敏感字段不计）
-    place_photos   +5   该地点第一次有照片
-    first_review   +5   给一个还没有点评的地点写下第一条点评
+    place_new        +10 / +5  贡献新地点：资料齐全 10 分，不齐全 5 分（每个地点只计一次）
+    place_commented  +5        自己的地点被评论：每一个新的用户 ID 记一次（点评、楼层评论都算）
+    place_favorited  +2        自己的地点被收藏：每人每地点「想去」「去过」各记一次
+    place_shared     +2        自己的地点被分享：非本人，每人每地点记一次
+    comment_other    +1        评论他人录入的地点：每个地点只记一次
+
+The first line is awarded once; the others are *countable* awards: what a user should hold for one key
+(``ref``) is recomputed from the database and compared with ``SUM(delta)`` of that key's ledger lines, and
+only the difference is written. That is what makes every point traceable and taken back exactly when its
+reason disappears (review deleted, favourite removed, place deleted or merged by an admin) - and it makes
+"delete and repost" worthless.
 
 Titles are per board and follow the points earned in that board (新手 >= 10, 达人 >= 100, 大神 >= 300);
 the highest title a user holds is shown next to the nickname. Three badges honour special firsts.
@@ -18,31 +25,48 @@ from __future__ import annotations
 from collections import OrderedDict
 from datetime import datetime, timezone
 
-from sqlalchemy import func
+from sqlalchemy import and_, func
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
-from .db import session_scope
 from .groups import GROUP_ORDER, GROUPS, group_of, sensitive_keys
-from .models import Category, Favorite, Notification, PointEvent, Review, Shop, User
+from .models import Category, Favorite, Notification, PointEvent, Review, ReviewComment, Shop, User
 
+PLACE_NEW = 10
+PLACE_NEW_PARTIAL = 5
 POINT_RULES: OrderedDict[str, int] = OrderedDict(
     [
-        ("place_new", 10),
-        ("place_meta", 5),
-        ("place_photos", 5),
-        ("first_review", 5),
+        ("place_new", PLACE_NEW),
+        ("place_new_partial", PLACE_NEW_PARTIAL),
+        ("place_commented", 5),
+        ("place_favorited", 2),
+        ("place_shared", 2),
+        ("comment_other", 1),
     ]
 )
+RULE_TEXT = {
+    "place_new": "贡献新地点（资料齐全）",
+    "place_new_partial": "贡献新地点（资料不齐全）",
+    "place_commented": "地点被他人评论（每位新朋友）",
+    "place_favorited": "地点被他人收藏（想去 / 去过）",
+    "place_shared": "地点被他人分享",
+    "comment_other": "评论他人的地点（每个地点记一次）",
+}
 REASON_TEXT = {
-    "place_new": "录入新地点",
+    "place_new": "贡献新地点",
+    "place_commented": "地点被评论",
+    "place_favorited": "地点被收藏",
+    "place_shared": "地点被分享",
+    "comment_other": "评论他人",
+    # legacy reasons of the 2026-12-13 rules: still shown for lines that were written back then
     "place_meta": "板块信息完整",
     "place_photos": "地点首次有照片",
     "first_review": "写下首条点评",
     "admin": "管理员调整",
     "revoked": "积分扣回",
 }
-META_MIN_FIELDS = 3  # a place earns the +5 bonus for up to three filled board fields
+META_MIN_FIELDS = 3  # "complete" board info means up to three filled public fields
+FAVORITE_KINDS = ("want", "been")
 TIER_NAMES = ["新手", "达人", "大神"]
 TIER_AT = [10, 100, 300]
 BOARD_TITLES: dict[str, list[str]] = {
@@ -115,8 +139,8 @@ def primary_title(board_points: dict | None) -> tuple[int, str, str]:
 
 
 def meta_threshold(group_key: str) -> int:
-    """Board fields a place needs for the +5 bonus: three, or every public field when the board has fewer
-    (吃喝 and 实用 have a single field). Sensitive fields never count: contacts must not be an incentive."""
+    """Board fields a place needs to count as complete: three, or every public field when the board has
+    fewer (吃喝 and 实用 have a single field). Sensitive fields never count: contacts must not be an incentive."""
     public = [f for f in GROUPS.get(group_key, GROUPS["life"])["fields"] if not f.get("sensitive")]
     return max(1, min(META_MIN_FIELDS, len(public)))
 
@@ -126,11 +150,25 @@ def filled_public_fields(group_key: str, meta: dict | None) -> int:
     return sum(1 for k in (meta or {}) if k not in secret)
 
 
+def place_is_complete(shop: Shop) -> bool:
+    """Name, city, an address or coordinates, and the board's public info filled."""
+    group = group_of(shop.category)["key"]
+    try:
+        has_coords = bool(shop.lat) and bool(shop.lng)
+    except (TypeError, ValueError):
+        has_coords = False
+    board_ok = filled_public_fields(group, shop.meta) >= meta_threshold(group)
+    named = bool((shop.name or "").strip()) and bool((shop.city or "").strip())
+    located = bool((shop.address or "").strip()) or has_coords
+    return named and located and board_ok
+
+
 def rules() -> dict:
     return {
-        "points": [{"reason": k, "delta": v, "text": REASON_TEXT[k]} for k, v in POINT_RULES.items()],
+        "points": [{"reason": k, "delta": v, "text": RULE_TEXT[k]} for k, v in POINT_RULES.items()],
         "meta_min_fields": META_MIN_FIELDS,
-        "meta_min": {g: meta_threshold(g) for g in GROUP_ORDER},  # per board: fields needed for the +5 bonus
+        "meta_min": {g: meta_threshold(g) for g in GROUP_ORDER},  # per board: fields needed to count as complete
+        "complete_needs": ["name", "city", "address_or_coords", "board_info"],
         "tiers": [{"tier": i, "name": TIER_NAMES[i], "at": TIER_AT[i]} for i in range(len(TIER_AT))],
         "board_titles": {k: list(v) for k, v in BOARD_TITLES.items()},
         "badges": [dict(key=k, **v) for k, v in BADGES.items()],
@@ -171,6 +209,7 @@ def _insert(
     *,
     shop_id: int | None = None,
     review_id: int | None = None,
+    ref: str | None = None,
     note: str = "",
 ) -> bool:
     """Appends one ledger line. Returns False when a once-per-place award already exists (unique index)."""
@@ -184,6 +223,7 @@ def _insert(
             group=group or "",
             shop_id=shop_id,
             review_id=review_id,
+            ref=(ref or None),
             note=(note or "")[:160],
         )
     )
@@ -219,6 +259,7 @@ def _apply(
     *,
     shop_id: int | None = None,
     review_id: int | None = None,
+    refs: list[str | None] | None = None,
     notify: bool = True,
 ) -> dict:
     """Writes the given ledger lines and badge grants for one user, then reports what changed."""
@@ -226,12 +267,12 @@ def _apply(
     if user is None:
         return out
     before = _tiers(user.board_points)
-    for delta, reason, note in events:
+    for i, (delta, reason, note) in enumerate(events):
         if delta == 0:
             continue
-        if _insert(db, user.id, delta, reason, group, shop_id=shop_id, review_id=review_id, note=note):
+        if _insert(db, user.id, delta, reason, group, shop_id=shop_id, review_id=review_id, ref=(refs[i] if refs else None), note=note):
             out["granted"] += delta
-            out["events"].append({"delta": delta, "reason": reason, "text": REASON_TEXT.get(reason, reason), "note": note})
+            out["events"].append({"delta": delta, "reason": reason, "text": REASON_TEXT.get(reason, reason) if delta >= 0 else "积分扣回", "note": note})
     new_badges: list[tuple[str, str]] = []
     for key, note in badges:
         if key in BADGES and not _has_badge(user, key):
@@ -263,7 +304,27 @@ def _apply(
     return out
 
 
-# ---------------- award entry points (called from the routers) ----------------
+def _live(shop: Shop | None) -> bool:
+    """Countable awards are only settled for a place that is on the map; a deleted or merged place has had
+    all of its lines detached, and settling it again would re-grant them."""
+    return shop is not None and shop.status == "active" and shop.merged_into_id is None
+
+
+def _settle(db: Session, user: User, group: str, reason: str, shop: Shop, ref: str, target: int, note: str) -> dict:
+    """Countable award: the user should hold ``target`` × unit for this key; writes only the difference."""
+    unit = POINT_RULES[reason]
+    q = db.query(func.coalesce(func.sum(PointEvent.delta), 0)).filter(PointEvent.user_id == user.id, PointEvent.reason == reason, PointEvent.shop_id == shop.id)
+    q = q.filter(PointEvent.ref == ref) if ref else q.filter(PointEvent.ref.is_(None))  # "" is stored as NULL
+    current = q.scalar()
+    diff = int(target) * unit - int(current)
+    if diff == 0:
+        return _empty()
+    if diff < 0:
+        note = f"{note} · 已扣回"  # the reason disappeared (review deleted, favourite removed): give it back
+    return _apply(db, user, group, [(diff, reason, note)], [], shop_id=shop.id, refs=[ref])
+
+
+# ---------------- awards ----------------
 
 
 def _creator(db: Session, shop: Shop) -> User | None:
@@ -273,7 +334,6 @@ def _creator(db: Session, shop: Shop) -> User | None:
 
 
 def _is_first_in_city(db: Session, shop: Shop) -> bool:
-    """The place is the earliest one recorded in its city (works for live awards and for backfill)."""
     earliest = (
         db.query(Shop.id)
         .filter(Shop.status == "active", Shop.merged_into_id.is_(None), Shop.city == shop.city)
@@ -284,53 +344,85 @@ def _is_first_in_city(db: Session, shop: Shop) -> bool:
 
 
 def award_place_created(db: Session, shop: Shop, *, notify: bool = True) -> dict:
+    """+10 for a new place with complete info, +5 otherwise - once per place."""
     user = _creator(db, shop)
-    if user is None:
+    if user is None or shop.points_revoked:
         return _empty()
     group = group_of(shop.category)["key"]
     events: list[tuple[int, str, str]] = []
     if not _has_event(db, "place_new", user_id=user.id, shop_id=shop.id):
-        events.append((POINT_RULES["place_new"], "place_new", f"「{shop.name}」"))
-        if filled_public_fields(group, shop.meta) >= meta_threshold(group):
-            events.append((POINT_RULES["place_meta"], "place_meta", ""))
+        complete = place_is_complete(shop)
+        events.append(((PLACE_NEW if complete else PLACE_NEW_PARTIAL), "place_new", f"「{shop.name}」· {'资料齐全' if complete else '资料不齐全'}"))
     badges: list[tuple[str, str]] = []
     if (shop.city or "").strip() and not _has_badge(user, "pioneer") and _is_first_in_city(db, shop):
         badges.append(("pioneer", shop.city.strip()))
     return _apply(db, user, group, events, badges, shop_id=shop.id, notify=notify)
 
 
-def award_place_photos(db: Session, shop: Shop, *, notify: bool = True) -> dict:
-    user = _creator(db, shop)
-    if user is None or _has_event(db, "place_photos", user_id=user.id, shop_id=shop.id):
-        return _empty()
-    return _apply(
-        db,
-        user,
-        group_of(shop.category)["key"],
-        [(POINT_RULES["place_photos"], "place_photos", f"「{shop.name}」")],
-        [],
-        shop_id=shop.id,
-        notify=notify,
-    )
+def revoke_place_bonus(db: Session, shop: Shop, note: str = "管理员撤销加分") -> list[int]:
+    """Admin judged the place inaccurate / a duplicate: the creation points go back, the place stays and
+    is never awarded again."""
+    shop.points_revoked = True
+    return _revoke(db, and_(PointEvent.reason == "place_new", PointEvent.shop_id == shop.id), note, name=shop.name)
 
 
-def award_first_review(db: Session, review: Review, *, notify: bool = True) -> dict:
-    shop = review.shop
-    if shop is None or _has_event(db, "first_review", shop_id=shop.id):
+def _commenter_ids(db: Session, shop_id: int) -> set[int]:
+    """Users with an active review or an active review comment on the place."""
+    a = {uid for (uid,) in db.query(Review.user_id).filter(Review.shop_id == shop_id, Review.status == "active").all()}
+    b = {
+        uid
+        for (uid,) in db.query(ReviewComment.user_id)
+        .join(Review, Review.id == ReviewComment.review_id)
+        .filter(Review.shop_id == shop_id, Review.status == "active", ReviewComment.status == "active")
+        .all()
+    }
+    return a | b
+
+
+def settle_comment(db: Session, shop: Shop | None, actor_id: int) -> dict:
+    """After a review or comment of ``actor_id`` on ``shop`` appeared, changed or disappeared: the actor's
+    +1 (once per place, other people's places only) and the creator's +5 for this new commenter.
+    Returns the actor's own award (for the response); the creator's part is silent but notified on titles."""
+    if not _live(shop):
         return _empty()
-    user = db.get(User, review.user_id)
-    if user is None:
+    group = group_of(shop.category)["key"]
+    actor = db.get(User, actor_id)
+    if actor is None:
         return _empty()
-    return _apply(
-        db,
-        user,
-        group_of(shop.category)["key"],
-        [(POINT_RULES["first_review"], "first_review", f"「{shop.name}」")],
-        [],
-        shop_id=shop.id,
-        review_id=review.id,
-        notify=notify,
-    )
+    mine = 1 if (actor_id != shop.created_by and actor_id in _commenter_ids(db, shop.id)) else 0
+    out = _settle(db, actor, group, "comment_other", shop, "", mine, f"评论「{shop.name}」")
+    owner = _creator(db, shop)
+    if owner is not None and owner.id != actor_id:
+        _settle(db, owner, group, "place_commented", shop, f"commenter:{actor_id}", mine, f"「{shop.name}」被 {actor.nickname or actor.username} 评论")
+    return out
+
+
+def settle_favorite(db: Session, shop: Shop | None, actor_id: int) -> None:
+    """After ``actor_id`` added / changed / removed a favourite on ``shop``: the creator's +2 per kind."""
+    if not _live(shop):
+        return
+    owner = _creator(db, shop)
+    if owner is None or owner.id == actor_id:
+        return
+    actor = db.get(User, actor_id)
+    fav = db.query(Favorite).filter(Favorite.user_id == actor_id, Favorite.shop_id == shop.id).first()
+    group = group_of(shop.category)["key"]
+    who = (actor.nickname if actor else "") or "朋友"
+    for kind in FAVORITE_KINDS:
+        held = 1 if (fav is not None and fav.kind == kind) else 0
+        _settle(db, owner, group, "place_favorited", shop, f"fav:{actor_id}:{kind}", held, f"「{shop.name}」被 {who} 收藏（{'想去' if kind == 'want' else '去过'}）")
+
+
+def award_share(db: Session, shop: Shop | None, actor_id: int) -> dict:
+    """Someone shared the place: the creator's +2, once per person and place."""
+    if not _live(shop):
+        return _empty()
+    owner = _creator(db, shop)
+    if owner is None or owner.id == actor_id:
+        return _empty()
+    actor = db.get(User, actor_id)
+    name = (actor.nickname if actor else "") or "朋友"
+    return _settle(db, owner, group_of(shop.category)["key"], "place_shared", shop, f"share:{actor_id}", 1, f"「{shop.name}」被 {name} 分享")
 
 
 def check_popular(db: Session, shop: Shop, *, notify: bool = True) -> dict:
@@ -355,6 +447,7 @@ def revoke_shop(db: Session, shop_id: int, note: str = "地点已删除") -> lis
 
 
 def revoke_review(db: Session, review_id: int, note: str = "点评已删除") -> list[int]:
+    """Legacy first-review awards were tied to the review itself."""
     name = db.query(Shop.name).join(Review, Review.shop_id == Shop.id).filter(Review.id == review_id).scalar() or ""
     return _revoke(db, PointEvent.review_id == review_id, note, name=name)
 
@@ -439,7 +532,7 @@ def summary(db: Session, user: User) -> dict:
                 "id": ev.id,
                 "delta": ev.delta,
                 "reason": ev.reason,
-                "text": REASON_TEXT.get(ev.reason, ev.reason),
+                "text": REASON_TEXT.get(ev.reason, ev.reason) if (ev.delta or 0) >= 0 else "积分扣回",
                 "group": ev.group or "",
                 "note": ev.note or "",
                 "shop_name": name or "",
@@ -472,40 +565,25 @@ def players_count(db: Session) -> int:
     return db.query(func.count(User.id)).filter(User.is_banned.is_(False), User.points > 0).scalar() or 0
 
 
-# ---------------- startup backfill ----------------
-
-
-def backfill() -> dict:
-    """Idempotent startup pass: places recorded before the achievement system get their points, silently."""
-    counts = {"events": 0, "badges": 0}
-    with session_scope() as db:
-        shops = (
-            db.query(Shop)
-            .options(joinedload(Shop.category), joinedload(Shop.photos))
-            .filter(Shop.status == "active", Shop.merged_into_id.is_(None), Shop.created_by.isnot(None))
-            .order_by(Shop.created_at, Shop.id)
-            .all()
-        )
-        for s in shops:
-            r = award_place_created(db, s, notify=False)
-            counts["events"] += len(r["events"])
-            counts["badges"] += len(r["new_badges"])
-            if s.photos:
-                r = award_place_photos(db, s, notify=False)
-                counts["events"] += len(r["events"])
-            if not _has_event(db, "first_review", shop_id=s.id):
-                first = db.query(Review).filter(Review.shop_id == s.id, Review.status == "active").order_by(Review.created_at, Review.id).first()
-                if first is not None:
-                    r = award_first_review(db, first, notify=False)
-                    counts["events"] += len(r["events"])
-        popular_ids = [
-            sid
-            for (sid,) in db.query(Favorite.shop_id).group_by(Favorite.shop_id).having(func.count(Favorite.id) >= POPULAR_FAVORITES).all()
-        ]
-        for sid in popular_ids:
-            shop = db.get(Shop, sid)
-            if shop is not None and shop.status == "active" and shop.merged_into_id is None:
-                r = check_popular(db, shop, notify=False)
-                counts["badges"] += len(r["new_badges"])
-        db.commit()
-    return counts
+__all__ = [
+    "ONCE_PER_SHOP",
+    "POINT_RULES",
+    "adjust",
+    "award_place_created",
+    "award_share",
+    "badge_list",
+    "board_title",
+    "check_popular",
+    "leaderboard",
+    "next_tier",
+    "players_count",
+    "place_is_complete",
+    "primary_title",
+    "revoke_place_bonus",
+    "revoke_review",
+    "revoke_shop",
+    "rules",
+    "settle_comment",
+    "settle_favorite",
+    "summary",
+]

@@ -3,7 +3,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import joinedload
 
-from ..achievements import award_first_review, revoke_review
+from ..achievements import revoke_review, settle_comment
 from ..ai.profile import recompute_shop
 from ..ai.worker import enqueue
 from ..deps import CurrentUser, DbSession, OptionalUser
@@ -98,8 +98,9 @@ def create_review(shop_id: int, body: ReviewIn, user: CurrentUser, db: DbSession
     db.add(r)
     db.commit()
     db.refresh(r)
-    # achievements: the first review of a place is worth points to its author
-    award = award_first_review(db, r)
+    # achievements: +1 to the author for commenting on someone else's place (once per place), +5 to the
+    # place's creator for every new commenter
+    award = settle_comment(db, shop, user.id)
     shop.review_count = (shop.review_count or 0) + 1
     bump_category_data(db, shop.category_id)
     enqueue(db, "score_review", r.id)
@@ -137,7 +138,10 @@ def delete_review(review_id: int, user: CurrentUser, db: DbSession):
     for p in r.photos:
         delete_media(p.path)
     db.query(Notification).filter(Notification.review_id == r.id).delete()
-    revoke_review(db, r.id, "点评已删除")  # achievements: take back a first-review award
+    shop = db.get(Shop, shop_id)
+    revoke_review(db, r.id, "点评已删除")  # legacy first-review awards were tied to the review itself
+    db.flush()
+    settle_comment(db, shop, r.user_id)  # achievements: comment points follow the content that earned them
     db.commit()
     recompute_shop(db, shop_id)
 
@@ -222,9 +226,11 @@ def add_comment(review_id: int, body: CommentIn, user: CurrentUser, db: DbSessio
     r.comment_count = (r.comment_count or 0) + 1
     if r.user_id != user.id:
         db.add(Notification(user_id=r.user_id, type="comment", actor_user_id=user.id, review_id=r.id, comment_id=c.id))
+    db.flush()
+    award = settle_comment(db, r.shop, user.id)  # achievements: a comment counts like a review
     db.commit()
     db.refresh(c)
-    return comment(c)
+    return {**comment(c), "points": award}
 
 
 @router.delete("/comments/{comment_id}", status_code=204)
@@ -239,4 +245,6 @@ def delete_comment(comment_id: int, user: CurrentUser, db: DbSession):
     if r:
         r.comment_count = max(0, (r.comment_count or 0) - 1)
     db.query(Notification).filter(Notification.comment_id == c.id).delete()
+    db.flush()
+    settle_comment(db, r.shop if r else None, c.user_id)  # achievements: the comment's points go back with it
     db.commit()

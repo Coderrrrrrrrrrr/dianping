@@ -9,11 +9,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
-from ..achievements import award_place_created, award_place_photos
+from ..achievements import award_place_created, award_share
 from ..ai.profile import haversine_m, heat, similar_shops
 from ..deps import CurrentUser, DbSession, OptionalUser
 from ..groups import GROUP_ORDER, GROUPS, clean_meta, group_of, group_order_key
-from ..models import Category, Favorite, Review, Shop, ShopPhoto
+from ..models import Category, Favorite, Review, Shop, ShopPhoto, ShopShare
 from ..privacy import can_see_full, normalize_city, resolve_city_center
 from ..schemas import category, group_def, shop_detail, shop_summary
 from ..storage import ImageError, save_image
@@ -616,7 +616,6 @@ async def upload_shop_photos(shop_id: int, user: CurrentUser, db: DbSession, fil
         raise HTTPException(403, "只有添加这个地点的人或管理员可以上传照片")
     if len(shop.photos) + len(files) > 9:
         raise HTTPException(400, "每个地点最多 9 张照片")
-    had_photos = len(shop.photos) > 0
     saved = []
     for f in files:
         data = await f.read()
@@ -628,9 +627,20 @@ async def upload_shop_photos(shop_id: int, user: CurrentUser, db: DbSession, fil
     db.add_all(saved)
     bump_category_data(db, shop.category_id)
     db.commit()
-    if not had_photos:
-        # achievements: the first photo of a place (the response keeps its list shape for older apps)
-        award_place_photos(db, shop)
-        db.commit()
     rows = db.query(ShopPhoto).filter(ShopPhoto.shop_id == shop.id).order_by(ShopPhoto.sort).all()
     return [{"path": p.path, "thumb": p.thumb} for p in rows]
+
+
+@router.post("/shops/{shop_id}/share", status_code=200)
+def share_shop(shop_id: int, user: CurrentUser, db: DbSession):
+    """The app reports that the user shared this place (system share sheet). Recorded once per person and
+    place, which is what the creator's 被分享 points are settled against."""
+    shop = db.get(Shop, shop_id)
+    if shop is None or shop.status != "active" or shop.merged_into_id is not None:
+        raise HTTPException(404, "地点不存在")
+    if db.query(ShopShare.id).filter(ShopShare.user_id == user.id, ShopShare.shop_id == shop_id).first() is None:
+        db.add(ShopShare(user_id=user.id, shop_id=shop_id))
+        db.flush()
+    award_share(db, shop, user.id)
+    db.commit()
+    return {"shared": True}

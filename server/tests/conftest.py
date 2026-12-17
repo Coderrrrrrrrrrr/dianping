@@ -15,6 +15,7 @@ os.environ.update(
         "XZ_ADMIN_PASSWORD": "admin123456",
         "XZ_AI_MAX_ATTEMPTS": "1",
         "XZ_AI_POLL_SECONDS": "0.2",
+        "XZ_DEVICE_GATE": "0",  # the device whitelist has its own module, which switches it on explicitly
     }
 )
 for p in (os.environ["XZ_DB_PATH"], os.environ["XZ_DB_PATH"] + "-wal", os.environ["XZ_DB_PATH"] + "-shm"):

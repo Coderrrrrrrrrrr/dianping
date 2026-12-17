@@ -32,6 +32,7 @@ class Settings(BaseSettings):
 
     baidu_server_ak: str = ""
     amap_web_key: str = ""  # optional: exact Amap place-page link resolution (restapi.amap.com)
+    device_gate: bool = True  # v1.5: only approved, account-bound devices may call the API (emergency off switch)
 
     admin_username: str = "admin"
     admin_password: str = "change-me-too"

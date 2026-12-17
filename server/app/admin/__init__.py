@@ -12,7 +12,8 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, or_
 from sqlalchemy.orm import joinedload
 
-from ..achievements import adjust, revoke_review, revoke_shop
+from ..achievements import adjust, revoke_place_bonus, revoke_review, revoke_shop, settle_comment, settle_favorite
+from ..devices import approve_device
 from ..ai.profile import recompute_shop
 from ..ai.scoring import DEFAULT_RUBRIC
 from ..ai.worker import enqueue, wake
@@ -25,6 +26,7 @@ from ..models import (
     AISettings,
     AppVersion,
     Category,
+    Device,
     Favorite,
     Notification,
     PointEvent,
@@ -35,6 +37,7 @@ from ..models import (
     ReviewPhoto,
     Shop,
     ShopPhoto,
+    ShopShare,
     User,
 )
 from ..schemas import user_admin
@@ -197,6 +200,7 @@ def dashboard(request: Request, _=Depends(require_admin)):
         "shops": db.query(func.count(Shop.id)).filter(Shop.status == "active").scalar(),
         "reviews": db.query(func.count(Review.id)).filter(Review.status == "active").scalar(),
         "pending_jobs": db.query(func.count(AIJob.id)).filter(AIJob.status.in_(["pending", "processing"])).scalar(),
+        "pending_devices": db.query(func.count(Device.id)).filter(Device.status == "pending").scalar() or 0,
         "failed_jobs": db.query(func.count(AIJob.id)).filter(AIJob.status == "failed").scalar(),
     }
     latest = db.query(AppVersion).filter(AppVersion.is_latest.is_(True)).order_by(AppVersion.version_code.desc()).first()
@@ -262,6 +266,8 @@ async def user_delete(request: Request, user_id: int, _=Depends(require_admin)):
     db.query(Notification).filter(or_(Notification.user_id == user_id, Notification.actor_user_id == user_id)).delete()
     db.query(ReviewComment).filter(ReviewComment.user_id == user_id).delete()
     db.query(RefreshToken).filter(RefreshToken.user_id == user_id).delete()
+    db.query(Device).filter(Device.user_id == user_id).delete()
+    db.query(ShopShare).filter(ShopShare.user_id == user_id).delete()
     db.query(Favorite).filter(Favorite.user_id == user_id).delete()
     db.query(Review).filter(Review.user_id == user_id).delete()
     db.query(PointEvent).filter(PointEvent.user_id == user_id).delete()  # the points ledger goes with the account
@@ -304,6 +310,67 @@ async def _check(request: Request) -> None:
     form = await request.form()
     request._form = form  # type: ignore[attr-defined]
     check_csrf(request)
+
+
+# ---------------- devices (whitelist, DESIGN.md §13) ----------------
+
+
+@router.get("/devices", response_class=HTMLResponse)
+def devices_page(request: Request, _=Depends(require_admin), status: str | None = None):
+    db = next(get_db())
+    q = db.query(Device).options(joinedload(Device.user))
+    if status in ("pending", "approved", "revoked"):
+        q = q.filter(Device.status == status)
+    order = {"pending": 0, "approved": 1, "revoked": 2}
+    devices = sorted(q.all(), key=lambda d: (order.get(d.status, 9), -(d.last_seen_at or d.created_at).timestamp() if (d.last_seen_at or d.created_at) else 0))
+
+    def when(dt) -> str:
+        return dt.strftime("%Y-%m-%d %H:%M") if dt else "—"
+
+    rows = [
+        {
+            "id": d.id,
+            "model": d.model or "未知机型",
+            "android_id": d.android_id or "",
+            "app_version": d.app_version or "—",
+            "status": d.status,
+            "created": when(d.created_at),
+            "seen": when(d.last_seen_at),
+            "user": {"real_name": d.user.real_name if d.user else "", "username": d.user.username if d.user else "", "id": d.user.id if d.user else 0},
+        }
+        for d in devices
+    ]
+    return _render(request, "devices.html", {"rows": rows, "status": status or "", "pending": db.query(func.count(Device.id)).filter(Device.status == "pending").scalar() or 0})
+
+
+@router.post("/devices/{device_id}/approve")
+async def device_approve(request: Request, device_id: str, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    dev = db.get(Device, device_id)
+    if dev is None:
+        return redirect("/admin/devices", "设备不存在", "err")
+    replaced = approve_device(db, dev)
+    db.commit()
+    who = dev.user.real_name if dev.user else ""
+    msg = f"已批准 {dev.model or device_id[:8]}（{who}）的设备"
+    if replaced:
+        msg += f"，同时解绑了原来的 {replaced} 台设备"
+    return redirect("/admin/devices", msg)
+
+
+@router.post("/devices/{device_id}/revoke")
+async def device_revoke(request: Request, device_id: str, _=Depends(require_admin)):
+    await _check(request)
+    db = next(get_db())
+    dev = db.get(Device, device_id)
+    if dev is None:
+        return redirect("/admin/devices", "设备不存在", "err")
+    dev.status = "revoked"
+    dev.approved_at = None
+    db.commit()
+    who = dev.user.real_name if dev.user else ""
+    return redirect("/admin/devices", f"已解绑 {dev.model or device_id[:8]}（{who}），对方需要重新申请批准")
 
 
 # ---------------- shops ----------------
@@ -422,11 +489,27 @@ async def shop_delete(request: Request, shop_id: int, _=Depends(require_admin)):
         db.query(Notification).filter(Notification.review_id.in_(review_ids)).delete()
     db.query(Review).filter(Review.shop_id == shop_id).delete()
     db.query(Favorite).filter(Favorite.shop_id == shop_id).delete()
+    db.query(ShopShare).filter(ShopShare.shop_id == shop_id).delete()
     revoke_shop(db, shop_id, "地点已删除")  # achievements: a deleted place gives no points
     db.delete(shop)
     bump_category_data(db, cat_id)
     db.commit()
     return redirect("/admin/shops", f"已删除地点「{shop.name}」及其点评")
+
+
+@router.post("/shops/{shop_id}/revoke-points")
+async def shop_revoke_points(request: Request, shop_id: int, _=Depends(require_admin)):
+    """The place was judged inaccurate (a duplicate is merged instead): its creation points go back and are
+    never granted again; the place itself stays."""
+    await _check(request)
+    db = next(get_db())
+    shop = db.get(Shop, shop_id)
+    if shop is None:
+        raise HTTPException(404)
+    reason = str(request._form.get("reason") or "").strip()[:40] or "位置不准确"
+    touched = revoke_place_bonus(db, shop, f"管理员撤销加分：{reason}")
+    db.commit()
+    return redirect(f"/admin/shops/{shop_id}", f"已撤销「{shop.name}」的加分（{reason}）" + ("，地点保留" if touched else "，该地点本就没有建点加分"))
 
 
 @router.post("/shops/{shop_id}/merge")
@@ -450,7 +533,14 @@ async def shop_merge(request: Request, shop_id: int, _=Depends(require_admin)):
         p.shop_id = dst.id
     src.status = "hidden"
     src.merged_into_id = dst.id
+    db.query(ShopShare).filter(ShopShare.shop_id == src.id).delete()
     revoke_shop(db, src.id, "重复地点被合并")  # achievements: a duplicate was never a new place
+    db.flush()
+    # the reviews and favourites that moved to the target place may earn its creator comment / favourite points
+    for uid in {r.user_id for r in db.query(Review).filter(Review.shop_id == dst.id).all()}:
+        settle_comment(db, dst, uid)
+    for uid in {f.user_id for f in db.query(Favorite).filter(Favorite.shop_id == dst.id).all()}:
+        settle_favorite(db, dst, uid)
     bump_category_data(db, src.category_id)
     bump_category_data(db, dst.category_id)
     db.commit()
@@ -530,7 +620,9 @@ async def review_status(request: Request, review_id: int, _=Depends(require_admi
         raise HTTPException(404)
     r.status = str(request._form.get("status") or "active")  # type: ignore[attr-defined]
     if r.status != "active":
-        revoke_review(db, r.id, "点评已隐藏")  # achievements: a hidden review keeps no first-review award
+        revoke_review(db, r.id, "点评已隐藏")  # legacy first-review awards were tied to the review itself
+        db.flush()
+        settle_comment(db, r.shop, r.user_id)  # achievements: comment points follow the content
     db.commit()
     recompute_shop(db, r.shop_id)
     return redirect("/admin/reviews", "已更新状态")
@@ -548,6 +640,8 @@ async def review_delete(request: Request, review_id: int, _=Depends(require_admi
         delete_media(p.path)
     db.query(Notification).filter(Notification.review_id == r.id).delete()
     revoke_review(db, r.id, "点评已删除")
+    db.flush()
+    settle_comment(db, r.shop, r.user_id)  # achievements: comment points follow the content
     db.commit()
     recompute_shop(db, r.shop_id)
     return redirect("/admin/reviews", "已删除点评")

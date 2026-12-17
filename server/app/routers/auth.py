@@ -2,13 +2,14 @@
 import re
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..deps import CurrentUser, DbSession
+from ..devices import bind_device, device_headers, enabled as device_gate
 from ..models import RefreshToken, Review, User
 from ..schemas import user_private
 from ..security import (
@@ -79,7 +80,7 @@ def _clean(v: str | None) -> str | None:
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
-def register(body: RegisterIn, db: DbSession):
+def register(body: RegisterIn, request: Request, db: DbSession):
     username = body.username.strip()
     if not USERNAME_RE.match(username):
         raise HTTPException(400, "用户名需为 3～20 个字母、数字、下划线或汉字")
@@ -94,13 +95,16 @@ def register(body: RegisterIn, db: DbSession):
         wechat=_clean(body.wechat),
     )
     db.add(user)
+    db.flush()
+    if device_gate():
+        bind_device(db, user, device_headers(request))  # the first login on a device is its whitelist request
     db.commit()
     db.refresh(user)
     return issue_tokens(db, user)
 
 
 @router.post("/login")
-def login(body: LoginIn, db: DbSession):
+def login(body: LoginIn, request: Request, db: DbSession):
     user = authenticate(db, body.username, body.password)
     if user is None:
         raise HTTPException(401, "用户名或密码不正确")
@@ -108,11 +112,13 @@ def login(body: LoginIn, db: DbSession):
         raise HTTPException(403, "这个账号已被停用，请联系管理员")
     user.last_login_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.commit()
+    if device_gate():
+        bind_device(db, user, device_headers(request))  # 403 when this device belongs to another account
     return issue_tokens(db, user)
 
 
 @router.post("/refresh")
-def refresh(body: RefreshIn, db: DbSession):
+def refresh(body: RefreshIn, request: Request, db: DbSession):
     rt = db.query(RefreshToken).filter(RefreshToken.token_hash == hash_token(body.refresh)).first()
     if rt is None or rt.revoked or rt.expires_at < datetime.utcnow():
         raise HTTPException(401, "登录已过期，请重新登录")
@@ -120,6 +126,8 @@ def refresh(body: RefreshIn, db: DbSession):
     user = db.get(User, rt.user_id)
     if user is None or user.is_banned:
         raise HTTPException(403, "账号不可用")
+    if device_gate():
+        bind_device(db, user, device_headers(request))
     return issue_tokens(db, user)
 
 

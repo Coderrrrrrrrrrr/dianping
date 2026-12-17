@@ -41,6 +41,11 @@ def migrate(engine: Engine) -> None:
         _add_column(conn, "users", "board_points", "JSON")
         _add_column(conn, "users", "badges", "JSON")
 
+        # v1.5: device whitelist + revised scoring rules
+        _add_column(conn, "shops", "points_revoked", "BOOLEAN NOT NULL DEFAULT 0")
+        _add_column(conn, "point_events", "ref", "VARCHAR(40)")
+        _record_device_migration(conn)
+
         _migrate_notifications(conn)
 
         # indexes for SQL-side filtering, sorting and viewport map queries
@@ -53,6 +58,8 @@ def migrate(engine: Engine) -> None:
             "CREATE INDEX IF NOT EXISTS idx_shops_updated ON shops (updated_at)",
             "CREATE INDEX IF NOT EXISTS idx_point_events_lookup ON point_events (user_id, reason, shop_id)",
             "CREATE INDEX IF NOT EXISTS idx_point_events_review ON point_events (review_id)",
+            "CREATE INDEX IF NOT EXISTS idx_point_events_ref ON point_events (user_id, reason, shop_id, ref)",
+            "CREATE INDEX IF NOT EXISTS idx_devices_status ON devices (status, created_at)",
         ):
             conn.execute(text(stmt))
         # a once-per-place award can never be inserted twice, whatever the concurrency
@@ -66,6 +73,18 @@ def migrate(engine: Engine) -> None:
                     f"ON point_events (shop_id) WHERE reason = '{reason}' AND shop_id IS NOT NULL"
                 )
             )
+
+
+def _record_device_migration(conn) -> None:
+    """Accounts that exist when the device whitelist is first deployed get their first device approved
+    automatically (everyone already using the app must not be locked out). Written once, never updated, so
+    accounts registered later go through the normal approval."""
+    key = "device_migration_max_user_id"
+    if conn.execute(text("SELECT value FROM app_meta WHERE key = :k"), {"k": key}).first() is not None:
+        return
+    max_id = conn.execute(text("SELECT COALESCE(MAX(id), 0) FROM users")).scalar() or 0
+    conn.execute(text("INSERT INTO app_meta (key, value) VALUES (:k, :v)"), {"k": key, "v": str(int(max_id))})
+    log.info("migrated: device whitelist covers accounts up to id %s without approval", max_id)
 
 
 def _migrate_notifications(conn) -> None:
